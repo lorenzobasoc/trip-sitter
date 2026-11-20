@@ -1,0 +1,74 @@
+{{.Imports}}
+import { createRoot } from 'react-dom/client';
+import type { ComponentType } from 'react';
+
+const components = {{.Components}};
+const scenarios: Record<string, Record<string, Record<string, unknown>>> = {{.Scenarios}};
+type ReplayEntry = { key: string; body: string; status: number; response: string };
+const responses: ReplayEntry[] = {{.Responses}};
+
+function canonicalJSON(body: string): string {
+  try {
+    const sort = (value: any): any => Array.isArray(value)
+      ? value.map(sort)
+      : value && typeof value === 'object'
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sort(value[key])]))
+        : value;
+    return JSON.stringify(sort(JSON.parse(body)));
+  } catch {
+    return body;
+  }
+}
+
+window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const request = new Request(input, init);
+  const method = (request.method || 'GET').toUpperCase();
+  const url = new URL(request.url, window.location.href);
+  const key = `${method} ${url.pathname}${url.search}`;
+  const body = method === 'GET' || method === 'HEAD' ? '' : await request.clone().text();
+  const canonicalBody = canonicalJSON(body);
+  const match = responses.find(item => item.key === key && canonicalJSON(item.body) === canonicalBody)
+    ?? responses.find(item => item.key === key);
+  if (!match) {
+    console.warn(`No recorded response for ${key}`);
+    return new Response(JSON.stringify({ error: `No recorded response for ${key}` }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+  const status = match.status >= 200 && match.status <= 599 ? match.status : 200;
+  const responseBody = [204, 205, 304].includes(status) ? null : match.response || null;
+  return new Response(responseBody, { status });
+};
+
+document.addEventListener('click', event => {
+  if (!event.altKey) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+  let selector: string;
+  if (target.id && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    selector = `#${CSS.escape(target.id)}`;
+  } else {
+    const parts: string[] = [];
+    for (let element: Element | null = target; element; element = element.parentElement) {
+      let index = 1;
+      for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        if (sibling.tagName === element.tagName) index++;
+      }
+      parts.unshift(`${element.tagName.toLowerCase()}:nth-of-type(${index})`);
+    }
+    selector = parts.join(' > ');
+  }
+  window.parent.postMessage({ type: 'ts-comment', selector, html: target.outerHTML.slice(0, 500) }, '*');
+}, true);
+
+const params = new URLSearchParams(window.location.search);
+const componentName = params.get('component') ?? Object.keys(components)[0];
+const scenarioSet = scenarios[componentName] ?? {};
+const scenarioName = params.get('scenario') ?? Object.keys(scenarioSet)[0] ?? 'default';
+const Component = components[componentName] as ComponentType<any> | undefined;
+const props = scenarioSet[scenarioName] ?? scenarioSet.default ?? {};
+const root = document.getElementById('root');
+if (Component && root) createRoot(root).render(<Component {...props} />);
