@@ -36,7 +36,7 @@ func changedRepo(t *testing.T) (dir, stateDir string) {
 	}
 	git("init", "-q")
 	write("README.md", "uno\n")
-	write(".trip-sitter.json", "{}\n")
+	write(".trip-sitter.json", `{"reviewer":{"disabled":true}}`+"\n") // niente claude vero nei test
 	git("add", "README.md")
 	git("commit", "-q", "-m", "base")
 	write("README.md", "due\n")
@@ -146,5 +146,21 @@ func TestDeclareChangeTool(t *testing.T) {
 	got, err := intent.Load(dir)
 	if err != nil || len(got) != 1 || got[0].ID != "sconto-15" {
 		t.Fatalf("intent.Load = %+v, %v; voluto sconto-15", got, err)
+	}
+}
+
+func TestStopHookSkipsInsideReviewer(t *testing.T) {
+	dir, _ := changedRepo(t)
+	t.Setenv("TRIP_SITTER_REVIEWER", "1")
+	var stdout bytes.Buffer
+	serve := func(*review.Round) (string, error) {
+		t.Fatal("serve chiamato dentro il revisore")
+		return "", nil
+	}
+	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &stdout, serve); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout non vuoto: %s", stdout.String())
 	}
 }

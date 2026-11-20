@@ -13,6 +13,12 @@ type Config struct {
 	Headers   map[string]string `json:"headers"`    // aggiunti a ogni richiesta
 	Backend   Backend           `json:"backend"`
 	Frontend  Frontend          `json:"frontend"`
+	Reviewer  Reviewer          `json:"reviewer"`
+}
+
+type Reviewer struct {
+	Command  string `json:"command"`  // default "claude -p --output-format json --allowedTools Read,Grep,Glob"
+	Disabled bool   `json:"disabled"` // true: niente revisore AI
 }
 
 type Backend struct {
@@ -62,6 +68,9 @@ func Load(projectDir string) (Config, error) {
 	}
 	if cfg.Frontend.Ports == [2]int{} {
 		cfg.Frontend.Ports = [2]int{18101, 18102}
+	}
+	if cfg.Reviewer.Command == "" {
+		cfg.Reviewer.Command = "claude -p --output-format json --allowedTools Read,Grep,Glob"
 	}
 	return cfg, nil
 }

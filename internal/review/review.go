@@ -22,8 +22,12 @@ import (
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/proc"
+	"trip-sitter/internal/reviewer"
 	"trip-sitter/internal/workspace"
 )
+
+// maxDiffBytes: ponytail: tetto al diff nel prompt del revisore; oltre, il revisore legge i file con Read.
+const maxDiffBytes = 200_000
 
 type Round struct {
 	N          int                      `json:"n"`
@@ -39,6 +43,10 @@ type Round struct {
 	Components []string                 `json:"components"`
 	Decision   string                   `json:"decision"` // "" | "approved" | "sent_back"
 	Commands   []evidence.Command       `json:"commands"` // comandi Bash dell'agente dal giro precedente
+	Findings   []reviewer.Finding       `json:"findings"` // segnalazioni del revisore AI
+	Missed     []string                 `json:"missed"`   // Key delle change alte/medie che nessuna segnalazione cita
+	// ReviewerError: revisore non disponibile (il giro va avanti comunque).
+	ReviewerError string `json:"reviewer_error,omitempty"`
 }
 
 // Run esegue un giro su projectDir (stato in <projectDir>/.trip-sitter) senza salvarlo.
@@ -91,7 +99,26 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 	slices.SortStableFunc(r.Changes, func(a, b model.Change) int {
 		return cmp.Or(cmp.Compare(rank(a.Relevance), rank(b.Relevance)), cmp.Compare(a.Endpoint, b.Endpoint))
 	})
+	if !cfg.Reviewer.Disabled {
+		in := reviewer.Input{Diff: diffText(hunks), Intents: r.Intents, Changes: r.Changes}
+		run := reviewer.ClaudeRunner(cfg.Reviewer.Command, projectDir)
+		if r.Findings, r.Missed, err = reviewer.Review(ctx, run, in); err != nil {
+			r.Findings, r.Missed, r.ReviewerError = nil, nil, err.Error()
+		}
+	}
 	return r, nil
+}
+
+// diffText riunisce gli hunk di head per il revisore: file:righe, poi le righe +/-.
+func diffText(hunks []intent.Hunk) string {
+	var b strings.Builder
+	for _, h := range hunks {
+		fmt.Fprintf(&b, "--- %s:%d-%d\n%s\n", h.File, h.Start, h.End, h.Text)
+	}
+	if b.Len() > maxDiffBytes {
+		return strings.ToValidUTF8(b.String()[:maxDiffBytes], "") + "\n[diff troncato]"
+	}
+	return b.String()
 }
 
 // runBackend riempie r con richieste, risposte e cambiamenti del backend.

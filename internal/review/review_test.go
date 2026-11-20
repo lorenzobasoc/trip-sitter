@@ -3,6 +3,9 @@ package review
 import (
 	"context"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -94,6 +97,7 @@ func TestRunSample(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Backend.Port = freePort(t)
+	cfg.Reviewer.Disabled = true // niente claude vero nei test
 
 	r, err := Run(context.Background(), dir, cfg, testutil.BackendEnv())
 	if err != nil {
@@ -138,5 +142,35 @@ func TestSkipCompare(t *testing.T) {
 		if got := skipCompare(c.ep, c.path, base, head); got != c.want {
 			t.Errorf("%s: got %v want %v", c.ep, got, c.want)
 		}
+	}
+}
+
+// TestRunReviewerFailureKeepsRound: un revisore che fallisce non blocca il giro, l'errore finisce in ReviewerError.
+func TestRunReviewerFailureKeepsRound(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.com"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("uno\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q")
+	git("add", "README.md")
+	git("commit", "-q", "-m", "base")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("due\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{BaseRef: "HEAD", Reviewer: config.Reviewer{Command: "false"}}
+
+	r, err := Run(context.Background(), dir, cfg, os.Environ())
+	if err != nil {
+		t.Fatalf("Run con revisore in errore: %v", err)
+	}
+	if r.ReviewerError == "" || len(r.Findings) != 0 {
+		t.Fatalf("ReviewerError = %q, Findings = %+v", r.ReviewerError, r.Findings)
 	}
 }

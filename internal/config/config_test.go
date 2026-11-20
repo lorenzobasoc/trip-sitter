@@ -41,3 +41,20 @@ func TestLoadInvalidJSON(t *testing.T) {
 		t.Fatalf("errore inatteso: %v", err)
 	}
 }
+
+func TestLoadReviewerDefaults(t *testing.T) {
+	cfg, err := Load(write(t, `{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Reviewer.Command != "claude -p --output-format json --allowedTools Read,Grep,Glob" || cfg.Reviewer.Disabled {
+		t.Fatalf("default revisore: %+v", cfg.Reviewer)
+	}
+	cfg, err = Load(write(t, `{"reviewer":{"disabled":true}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Reviewer.Disabled {
+		t.Fatalf("disabled non letto: %+v", cfg.Reviewer)
+	}
+}

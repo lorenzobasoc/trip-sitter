@@ -19,6 +19,10 @@ import (
 // "sent_back": stdout {"decision":"block","reason":...} con i commenti aperti, poi li segna come inviati.
 // L'input del hook (stop_hook_active compreso) non cambia il giro: ogni Stop con modifiche ne apre uno nuovo.
 func StopHook(ctx context.Context, projectDir string, stdin io.Reader, stdout io.Writer, serve func(*review.Round) (string, error)) error {
+	// Il revisore AI è un claude -p nello stesso progetto: il suo Stop non deve aprire un altro giro (ricorsione).
+	if os.Getenv("TRIP_SITTER_REVIEWER") == "1" {
+		return nil
+	}
 	if _, err := io.Copy(io.Discard, stdin); err != nil {
 		return err
 	}
