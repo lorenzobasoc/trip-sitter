@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"trip-sitter/internal/config"
+	"trip-sitter/internal/evidence"
 )
 
 func gitInit(t *testing.T) string {
@@ -68,9 +71,55 @@ func TestInitPrintsSnippets(t *testing.T) {
 		`"timeout": 1800`,
 		`"Stop"`,
 		"claude mcp add trip-sitter -- trip-sitter mcp",
+		`"PostToolUse"`,
+		`"matcher": "Bash"`,
+		`"command": "trip-sitter hook post-tool-use"`,
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output di init non contiene %q:\n%s", want, out.String())
 		}
+	}
+	var snippet struct {
+		Hooks map[string]json.RawMessage `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(settingsSnippet), &snippet); err != nil {
+		t.Fatalf("lo snippet non è JSON valido: %v", err)
+	}
+	for _, ev := range []string{"Stop", "PostToolUse"} {
+		if _, ok := snippet.Hooks[ev]; !ok {
+			t.Fatalf("lo snippet non contiene %s", ev)
+		}
+	}
+}
+
+func TestHookNeverFails(t *testing.T) {
+	var stderr bytes.Buffer
+	if code := runHookPostToolUse(t.TempDir(), strings.NewReader("{non json"), &stderr); code != 0 {
+		t.Fatalf("exit code %d, atteso 0", code)
+	}
+	if stderr.Len() == 0 {
+		t.Fatal("l'errore non è finito su stderr")
+	}
+}
+
+func TestHookRecordsNothingForReviewer(t *testing.T) {
+	dir := t.TempDir()
+	payload := `{"tool_name":"Bash","tool_input":{"command":"pytest -q"},"tool_response":{"stdout":"ok","stderr":""}}`
+	stateDir := filepath.Join(dir, ".trip-sitter")
+
+	t.Setenv("TRIP_SITTER_REVIEWER", "")
+	if code := runHookPostToolUse(dir, strings.NewReader(payload), &bytes.Buffer{}); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if got, _ := evidence.Since(stateDir, time.Time{}); len(got) != 1 {
+		t.Fatalf("senza env attesa 1 registrazione, trovate %d", len(got))
+	}
+
+	t.Setenv("TRIP_SITTER_REVIEWER", "1")
+	if code := runHookPostToolUse(dir, strings.NewReader(payload), &bytes.Buffer{}); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if got, _ := evidence.Since(stateDir, time.Time{}); len(got) != 1 {
+		t.Fatalf("con TRIP_SITTER_REVIEWER=1 non deve registrare nulla, trovate %d", len(got))
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"trip-sitter/internal/backend"
 	"trip-sitter/internal/config"
 	"trip-sitter/internal/diff"
+	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/gen"
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/model"
@@ -37,6 +38,7 @@ type Round struct {
 	Intents    []intent.Intent          `json:"intents"`
 	Components []string                 `json:"components"`
 	Decision   string                   `json:"decision"` // "" | "approved" | "sent_back"
+	Commands   []evidence.Command       `json:"commands"` // comandi Bash dell'agente dal giro precedente
 }
 
 // Run esegue un giro su projectDir (stato in <projectDir>/.trip-sitter) senza salvarlo.
@@ -77,8 +79,13 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 		return nil, err
 	}
 	r.N = 1
+	var since time.Time
 	if prev != nil {
 		r.N = prev.N + 1
+		since = prev.CreatedAt
+	}
+	if r.Commands, err = evidence.Since(stateDir, since); err != nil {
+		return nil, err
 	}
 	Mark(prev, approved, r)
 	slices.SortStableFunc(r.Changes, func(a, b model.Change) int {

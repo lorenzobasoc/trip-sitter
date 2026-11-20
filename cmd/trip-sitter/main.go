@@ -13,6 +13,7 @@ import (
 
 	"trip-sitter/internal/agent"
 	"trip-sitter/internal/config"
+	"trip-sitter/internal/evidence"
 )
 
 const defaultConfig = `{
@@ -41,6 +42,14 @@ const settingsSnippet = `{
           { "type": "command", "command": "trip-sitter review --hook", "timeout": 1800 }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "trip-sitter hook post-tool-use" }
+        ]
+      }
     ]
   }
 }`
@@ -66,10 +75,29 @@ func main() {
 	case "review":
 		fmt.Fprintf(os.Stderr, "%s: non implementato\n", cmd)
 		os.Exit(1)
+	case "hook":
+		if len(os.Args) != 3 || os.Args[2] != "post-tool-use" {
+			fmt.Fprintln(os.Stderr, "uso: trip-sitter hook post-tool-use")
+			os.Exit(2)
+		}
+		os.Exit(runHookPostToolUse(".", os.Stdin, os.Stderr))
 	default:
-		fmt.Fprintln(os.Stderr, "uso: trip-sitter init | review [--hook] | mcp")
+		fmt.Fprintln(os.Stderr, "uso: trip-sitter init | review [--hook] | mcp | hook post-tool-use")
 		os.Exit(2)
 	}
+}
+
+// runHookPostToolUse registra il comando Bash dell'agente. Ritorna sempre 0: gli errori vanno solo su stderr.
+// Con TRIP_SITTER_REVIEWER=1 (il revisore AI) non registra nulla.
+func runHookPostToolUse(projectDir string, stdin io.Reader, stderr io.Writer) int {
+	if os.Getenv("TRIP_SITTER_REVIEWER") == "1" {
+		_, _ = io.Copy(io.Discard, stdin)
+		return 0
+	}
+	if err := evidence.Record(filepath.Join(projectDir, ".trip-sitter"), stdin); err != nil {
+		fmt.Fprintln(stderr, "trip-sitter hook post-tool-use:", err)
+	}
+	return 0
 }
 
 // runMCP serve il server MCP su stdio, con lo stato della directory corrente.
