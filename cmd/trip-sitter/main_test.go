@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 
 	"trip-sitter/internal/config"
 	"trip-sitter/internal/evidence"
+	"trip-sitter/internal/review"
 )
 
 func gitInit(t *testing.T) string {
@@ -121,5 +123,70 @@ func TestHookRecordsNothingForReviewer(t *testing.T) {
 	}
 	if got, _ := evidence.Since(stateDir, time.Time{}); len(got) != 1 {
 		t.Fatalf("con TRIP_SITTER_REVIEWER=1 non deve registrare nulla, trovate %d", len(got))
+	}
+}
+
+// repoWithCommit è un repo con un commit vuoto: senza HEAD `git diff` fallisce.
+func repoWithCommit(t *testing.T) string {
+	t.Helper()
+	dir := gitInit(t)
+	out, err := exec.Command("git", "-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.com",
+		"commit", "-q", "--allow-empty", "-m", "init").CombinedOutput()
+	if err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+	if err := runInit(dir, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestReviewHookWithoutChanges(t *testing.T) {
+	dir := repoWithCommit(t)
+	var out, errOut bytes.Buffer
+	serve := func(*review.Round) (string, error) {
+		t.Fatal("serve non doveva essere chiamato senza modifiche")
+		return "", nil
+	}
+	if err := runReview(context.Background(), dir, true, strings.NewReader("{}"), &out, &errOut, serve); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("il hook senza modifiche non deve stampare nulla, ha stampato %q", out.String())
+	}
+}
+
+func TestReviewWithoutHookSavesRound(t *testing.T) {
+	dir := repoWithCommit(t)
+	cmp := filepath.Join(dir, "frontend", "src", "components")
+	if err := os.MkdirAll(cmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cmp, "Cart.tsx"), []byte("export default function Cart() { return null }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Senza questo, review.Run lancerebbe il revisore AI (claude -p): il test non deve chiamare la rete.
+	cfg := strings.Replace(defaultConfig, `"base_ref": "HEAD",`, `"base_ref": "HEAD", "reviewer": {"disabled": true},`, 1)
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	var got []string
+	serve := func(r *review.Round) (string, error) {
+		got = r.Components
+		return "approved", nil
+	}
+	if err := runReview(context.Background(), dir, false, strings.NewReader(""), &out, &bytes.Buffer{}, serve); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "decisione: approved\n" {
+		t.Fatalf("stdout = %q", out.String())
+	}
+	if strings.Join(got, ",") != "Cart" {
+		t.Fatalf("componenti passati a serve = %v", got)
+	}
+	latest, err := review.Latest(filepath.Join(dir, ".trip-sitter"))
+	if err != nil || latest == nil || latest.N != 1 {
+		t.Fatalf("giro salvato: %+v, %v", latest, err)
 	}
 }

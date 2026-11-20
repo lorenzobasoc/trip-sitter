@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>trip-sitter: giro {{.R.N}}</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 1100px; }
+pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap; }
+.badge { display: inline-block; padding: 0 .4rem; border-radius: 3px; background: #ddd; font-size: .85em; }
+.high { background: #f5b5b5; }
+.medium { background: #f8e0a0; }
+.low { background: #d8f0d8; }
+.approved { opacity: .6; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+</style>
+</head>
+<body>
+<h1>Giro {{.R.N}}</h1>
+<p>Intenti: {{len .R.Intents}} · Differenze: alta {{.High}}, media {{.Medium}}, bassa {{.Low}} · Endpoint nuovi: {{.NewEndpoints}} · Modifiche non dichiarate: {{len .R.Undeclared}}</p>
+
+<h2>Intenti</h2>
+{{range .R.Intents}}
+<h3>{{.Title}} <code>{{.ID}}</code></h3>
+<p>{{.Rationale}}</p>
+{{range index $.R.ByIntent .ID}}<p><code>{{.File}}:{{.Start}}-{{.End}}</code></p><pre>{{.Text}}</pre>{{end}}
+{{else}}<p>Nessun intento dichiarato.</p>
+{{end}}
+
+<h2>Modifiche non dichiarate</h2>
+{{range .R.Undeclared}}
+<p><code>{{.File}}:{{.Start}}-{{.End}}</code>
+<button data-kind="undeclared" data-ref="{{.File}}:{{.Start}}-{{.End}}" onclick="commentOn(this)">Commenta</button></p>
+<pre>{{.Text}}</pre>
+{{else}}<p>Nessuna.</p>
+{{end}}
+
+<h2>Differenze backend</h2>
+{{range .Changes}}
+<div class="{{if .Approved}}approved{{end}}">
+<p><span class="badge {{.RelevanceClass}}">{{.RelevanceLabel}}</span> <code>{{.Endpoint}}</code> {{.KindLabel}}{{if .Path}} <code>{{.Path}}</code>{{end}}
+{{if .New}}<span class="badge">nuova</span>{{end}}{{if .Approved}}<span class="badge">approvata</span>{{end}}</p>
+<div class="cols">
+<div><strong>Base</strong><pre>{{.Base}}</pre></div>
+<div><strong>Head</strong><pre>{{.Head}}</pre></div>
+</div>
+<p>
+{{if not .Approved}}<button data-key="{{.Key}}" onclick="approve(this)">Approva</button>{{end}}
+<button data-kind="change" data-ref="{{.Key}}" onclick="correct(this)">Correggi</button>
+<button data-kind="change" data-ref="{{.Key}}" onclick="commentOn(this)">Commenta</button>
+</p>
+</div>
+{{else}}<p>Nessuna differenza di backend.</p>
+{{end}}
+
+<h2>Componenti</h2>
+{{range .R.Components}}<p><a href="/fe/{{.}}">{{.}}</a></p>
+{{else}}<p>Nessun componente cambiato.</p>
+{{end}}
+
+<h2>Comandi eseguiti dall'agente</h2>
+{{range .Commands}}
+<p><code>{{.Command}}</code> · {{.Time}} · {{.Esito}}</p>
+<strong>stdout</strong><pre>{{.Stdout}}</pre>
+<strong>stderr</strong><pre>{{.Stderr}}</pre>
+{{else}}<p>Nessun comando registrato.</p>
+{{end}}
+
+<h2>Decisione</h2>
+<p>
+<button onclick="decide('approved')">Approva la revisione</button>
+<button onclick="decide('sent_back')">Rimanda all'agente ({{.Open}} commenti)</button>
+</p>
+
+<script>
+function send(url, body) {
+  return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+    .then(res => {
+      if (!res.ok) { return res.text().then(t => { alert('Errore ' + res.status + ': ' + t); return null; }); }
+      return res;
+    });
+}
+function reloadOn(p) { return p.then(res => { if (res) location.reload(); }); }
+function approve(btn) { reloadOn(send('/api/approve', {key: btn.dataset.key})); }
+function commentOn(btn) {
+  const text = prompt('Commento:');
+  if (!text) return;
+  reloadOn(send('/api/comments', {target: {kind: btn.dataset.kind, ref: btn.dataset.ref}, text: text}));
+}
+function correct(btn) {
+  reloadOn(send('/api/comments', {target: {kind: btn.dataset.kind, ref: btn.dataset.ref}, text: 'Questa differenza non è voluta: correggila.'}));
+}
+function decide(d) {
+  send('/api/decision', {decision: d}).then(res => {
+    if (res) document.body.innerHTML = '<p>Decisione registrata. Puoi chiudere questa pagina.</p>';
+  });
+}
+</script>
+</body>
+</html>

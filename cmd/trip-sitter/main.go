@@ -6,14 +6,22 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"trip-sitter/internal/agent"
 	"trip-sitter/internal/config"
 	"trip-sitter/internal/evidence"
+	"trip-sitter/internal/model"
+	"trip-sitter/internal/preview"
+	"trip-sitter/internal/proc"
+	"trip-sitter/internal/review"
+	"trip-sitter/internal/web"
+	"trip-sitter/internal/workspace"
 )
 
 const defaultConfig = `{
@@ -73,8 +81,19 @@ func main() {
 			os.Exit(1)
 		}
 	case "review":
-		fmt.Fprintf(os.Stderr, "%s: non implementato\n", cmd)
-		os.Exit(1)
+		hook := false
+		switch {
+		case len(os.Args) == 2:
+		case len(os.Args) == 3 && os.Args[2] == "--hook":
+			hook = true
+		default:
+			fmt.Fprintln(os.Stderr, "uso: trip-sitter review [--hook]")
+			os.Exit(2)
+		}
+		if err := runReviewCmd(hook); err != nil {
+			fmt.Fprintln(os.Stderr, "errore:", err)
+			os.Exit(1)
+		}
 	case "hook":
 		if len(os.Args) != 3 || os.Args[2] != "post-tool-use" {
 			fmt.Fprintln(os.Stderr, "uso: trip-sitter hook post-tool-use")
@@ -85,6 +104,120 @@ func main() {
 		fmt.Fprintln(os.Stderr, "uso: trip-sitter init | review [--hook] | mcp | hook post-tool-use")
 		os.Exit(2)
 	}
+}
+
+// runReviewCmd esegue `review` (o `review --hook`) sulla directory corrente; Ctrl+C chiude le anteprime.
+func runReviewCmd(hook bool) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	dir, err := filepath.Abs(".")
+	if err != nil {
+		return err
+	}
+	return runReview(ctx, dir, hook, os.Stdin, os.Stdout, os.Stderr, func(r *review.Round) (string, error) {
+		return serveRound(ctx, dir, r, os.Stderr)
+	})
+}
+
+// runReview esegue un giro su dir. Con hook delega a agent.StopHook; senza, stampa la decisione su stdout.
+// serve riceve il giro e restituisce la decisione dell'utente (in produzione serveRound).
+func runReview(ctx context.Context, dir string, hook bool, stdin io.Reader, stdout, stderr io.Writer, serve func(*review.Round) (string, error)) error {
+	if hook {
+		return agent.StopHook(ctx, dir, stdin, stdout, serve)
+	}
+	cfg, err := config.Load(dir)
+	if err != nil {
+		return err
+	}
+	r, err := review.Run(ctx, dir, cfg, os.Environ())
+	if err != nil {
+		return err
+	}
+	if err := review.Save(filepath.Join(dir, ".trip-sitter"), r); err != nil {
+		return err
+	}
+	decision, err := serve(r)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "decisione:", decision)
+	return nil
+}
+
+// serveRound avvia le anteprime (se ci sono componenti), apre la UI e attende la decisione.
+// Le anteprime si fermano al ritorno. Errori di open sono solo avvisi su stderr.
+func serveRound(ctx context.Context, dir string, r *review.Round, stderr io.Writer) (string, error) {
+	stateDir := filepath.Join(dir, ".trip-sitter")
+	pv := web.Previews{}
+	if len(r.Components) > 0 {
+		cfg, err := config.Load(dir)
+		if err != nil {
+			return "", err
+		}
+		baseDir, err := workspace.PrepareBase(dir, cfg)
+		if err != nil {
+			return "", err
+		}
+		comps := make(map[string]map[string]preview.Scenario, len(r.Components))
+		for _, c := range r.Components {
+			if comps[c], err = preview.LoadFixtures(stateDir, c); err != nil {
+				return "", err
+			}
+		}
+		logDir := filepath.Join(stateDir, "logs")
+		if err := os.MkdirAll(logDir, 0o755); err != nil {
+			return "", err
+		}
+		sides := []struct {
+			name, dir string
+			port      int
+			recorded  []model.Response
+		}{
+			{"base", filepath.Join(baseDir, cfg.Frontend.Dir), cfg.Frontend.Ports[0], r.Base},
+			{"head", filepath.Join(dir, cfg.Frontend.Dir), cfg.Frontend.Ports[1], r.Head},
+		}
+		urls := make([][2]string, len(r.Components))
+		for i, side := range sides {
+			if err := preview.WriteHarness(side.dir, comps, byRequest(side.recorded), r.Requests); err != nil {
+				return "", fmt.Errorf("anteprima %s: %w", side.name, err)
+			}
+			p, err := preview.Start(ctx, side.dir, side.port, filepath.Join(logDir, "preview-"+side.name+".log"))
+			if err != nil {
+				return "", fmt.Errorf("anteprima %s: %w", side.name, err)
+			}
+			defer func() { _ = p.Stop() }()
+			for j, c := range r.Components {
+				urls[j][i] = fmt.Sprintf("http://127.0.0.1:%d/?component=%s", side.port, c)
+			}
+		}
+		for j, c := range r.Components {
+			pv[c] = urls[j]
+		}
+	}
+	// La pagina si apre solo quando risponde: il server parte dentro web.Serve, dopo questa funzione.
+	go func() {
+		wctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		if err := proc.WaitHTTP(wctx, web.URL, 10*time.Second); err != nil {
+			if wctx.Err() == nil {
+				fmt.Fprintf(stderr, "avviso: UI non raggiungibile, apri %s a mano (%v)\n", web.URL, err)
+			}
+			return
+		}
+		if err := exec.Command("open", web.URL).Run(); err != nil {
+			fmt.Fprintf(stderr, "avviso: browser non aperto, apri %s a mano (%v)\n", web.URL, err)
+		}
+	}()
+	return web.Serve(ctx, stateDir, r, pv)
+}
+
+// byRequest indicizza le risposte per RequestID.
+func byRequest(resps []model.Response) map[string]model.Response {
+	m := make(map[string]model.Response, len(resps))
+	for _, resp := range resps {
+		m[resp.RequestID] = resp
+	}
+	return m
 }
 
 // runHookPostToolUse registra il comando Bash dell'agente. Ritorna sempre 0: gli errori vanno solo su stderr.

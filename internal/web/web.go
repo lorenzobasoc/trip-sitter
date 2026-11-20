@@ -1,0 +1,368 @@
+// Package web serve la UI grezza della review e raccoglie approvazioni, commenti e decisione.
+package web
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"trip-sitter/internal/evidence"
+	"trip-sitter/internal/feedback"
+	"trip-sitter/internal/model"
+	"trip-sitter/internal/preview"
+	"trip-sitter/internal/review"
+)
+
+// URL è la pagina della review; Serve ascolta su questo indirizzo.
+const URL = "http://127.0.0.1:18100/"
+
+const addr = "127.0.0.1:18100"
+
+// Previews: componente → [URL base, URL head] dell'anteprima.
+type Previews map[string][2]string
+
+//go:embed templates/index.html templates/fe.html
+var templatesFS embed.FS
+
+var (
+	indexTmpl = template.Must(template.ParseFS(templatesFS, "templates/index.html"))
+	feTmpl    = template.Must(template.ParseFS(templatesFS, "templates/fe.html"))
+)
+
+var errUnknownTarget = errors.New("target sconosciuto")
+
+var kindLabels = map[string]string{
+	"removed":          "campo rimosso",
+	"added":            "campo aggiunto",
+	"changed":          "valore cambiato",
+	"status":           "status cambiato",
+	"queries":          "query cambiate",
+	"calls":            "chiamate in uscita cambiate",
+	"reordered":        "stessi elementi in ordine diverso",
+	"new-endpoint":     "endpoint nuovo",
+	"removed-endpoint": "endpoint rimosso",
+}
+
+var relevanceLabels = map[string]string{"high": "alta", "medium": "media", "low": "bassa"}
+
+type server struct {
+	stateDir string
+	r        *review.Round
+	pv       Previews
+	decided  chan<- string
+	mu       sync.Mutex // protegge done e la scrittura della decisione
+	done     bool
+}
+
+// Handler serve le rotte della review. La decisione viene inviata su decided al più una volta.
+func Handler(stateDir string, r *review.Round, pv Previews, decided chan<- string) http.Handler {
+	s := &server{stateDir: stateDir, r: r, pv: pv, decided: decided}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.index)
+	mux.HandleFunc("GET /fe/{component}", s.fe)
+	mux.HandleFunc("POST /api/approve", s.approve)
+	mux.HandleFunc("POST /api/comments", s.comment)
+	mux.HandleFunc("POST /api/decision", s.decision)
+	return mux
+}
+
+// Serve ascolta su 127.0.0.1:18100, attende la decisione dalla pagina e poi chiude il server.
+func Serve(ctx context.Context, stateDir string, r *review.Round, pv Previews) (string, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", fmt.Errorf("UI non disponibile su %s: %w", addr, err)
+	}
+	decided := make(chan string, 1)
+	srv := &http.Server{Handler: Handler(stateDir, r, pv, decided), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+
+	var decision string
+	select {
+	case decision = <-decided:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(sctx)
+	return decision, err
+}
+
+type indexData struct {
+	R            *review.Round
+	Changes      []changeView
+	High         int
+	Medium       int
+	Low          int
+	NewEndpoints int
+	Open         int
+	Commands     []commandView
+}
+
+type changeView struct {
+	model.Change
+	KindLabel      string
+	RelevanceLabel string
+	RelevanceClass string
+}
+
+type commandView struct {
+	Time    string
+	Command string
+	Esito   string
+	Stdout  string
+	Stderr  string
+}
+
+func (s *server) index(w http.ResponseWriter, req *http.Request) {
+	open, err := feedback.Open(s.stateDir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	data := indexData{R: s.r, Open: len(open)}
+	for _, c := range s.r.Changes {
+		cv := changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance}
+		data.Changes = append(data.Changes, cv)
+		switch c.Relevance {
+		case "high":
+			data.High++
+		case "medium":
+			data.Medium++
+		default:
+			data.Low++
+		}
+		if c.Kind == "new-endpoint" {
+			data.NewEndpoints++
+		}
+	}
+	for _, c := range s.r.Commands {
+		data.Commands = append(data.Commands, commandOf(c))
+	}
+	s.render(w, indexTmpl, data)
+}
+
+func commandOf(c evidence.Command) commandView {
+	esito := "esito non riportato"
+	if c.ExitCode != nil {
+		esito = "exit " + strconv.Itoa(*c.ExitCode)
+	}
+	return commandView{Time: c.Time.Format("15:04:05"), Command: c.Command, Esito: esito, Stdout: c.Stdout, Stderr: c.Stderr}
+}
+
+type feData struct {
+	Component string
+	Scenario  string
+	Scenarios []string
+	Base      string
+	Head      string
+}
+
+func (s *server) fe(w http.ResponseWriter, req *http.Request) {
+	name := req.PathValue("component")
+	urls, ok := s.pv[name]
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	scenarios, err := preview.LoadFixtures(s.stateDir, name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	names := slices.Sorted(maps.Keys(scenarios))
+	scenario := req.URL.Query().Get("scenario")
+	if _, ok := scenarios[scenario]; !ok {
+		scenario = names[0]
+	}
+	suffix := "&scenario=" + url.QueryEscape(scenario)
+	s.render(w, feTmpl, feData{
+		Component: name,
+		Scenario:  scenario,
+		Scenarios: names,
+		Base:      urls[0] + suffix,
+		Head:      urls[1] + suffix,
+	})
+}
+
+func (s *server) approve(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Key string `json:"key"`
+	}
+	if !decodeBody(w, req, &body) {
+		return
+	}
+	c, ok := s.change(body.Key)
+	if !ok {
+		http.Error(w, "change sconosciuta", http.StatusNotFound)
+		return
+	}
+	if err := review.Approve(s.stateDir, c, s.r.N); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) comment(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Target feedback.Target `json:"target"`
+		Text   string          `json:"text"`
+		HTML   string          `json:"html"` // solo element: l'iframe non lo mette nel target
+	}
+	if !decodeBody(w, req, &body) {
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	if text == "" {
+		http.Error(w, "testo vuoto", http.StatusBadRequest)
+		return
+	}
+	ev, err := s.evidence(body.Target, body.HTML)
+	if errors.Is(err, errUnknownTarget) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	saved, err := feedback.Add(s.stateDir, feedback.Comment{Round: s.r.N, Target: body.Target, Text: text, Evidence: ev})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(saved)
+}
+
+// evidence costruisce le prove del commento a partire dal round; errUnknownTarget se il riferimento non esiste.
+func (s *server) evidence(t feedback.Target, html string) (map[string]any, error) {
+	switch t.Kind {
+	case "change":
+		c, ok := s.change(t.Ref)
+		if !ok {
+			return nil, errUnknownTarget
+		}
+		ev := map[string]any{"endpoint": c.Endpoint, "base": c.Base, "head": c.Head}
+		if q, ok := s.request(c.RequestID); ok {
+			ev["request"] = q.Method + " " + q.Path
+		}
+		return ev, nil
+	case "undeclared":
+		// Il ref è "file:start-end": il file può contenere ":", le righe no.
+		i := strings.LastIndex(t.Ref, ":")
+		if i < 0 {
+			return nil, fmt.Errorf("ref non valido: %q", t.Ref)
+		}
+		file, lines := t.Ref[:i], t.Ref[i+1:]
+		for _, h := range s.r.Undeclared {
+			if h.File == file && lines == fmt.Sprintf("%d-%d", h.Start, h.End) {
+				return map[string]any{"file": h.File, "lines": lines, "text": h.Text}, nil
+			}
+		}
+		return nil, errUnknownTarget
+	case "intent":
+		for _, in := range s.r.Intents {
+			if in.ID == t.Ref {
+				return map[string]any{"intent_id": in.ID, "title": in.Title}, nil
+			}
+		}
+		return nil, errUnknownTarget
+	case "element":
+		// Il ref è "componente|scenario|side|selector"; il selettore può contenere "|" e resta in coda.
+		parts := strings.SplitN(t.Ref, "|", 4)
+		if len(parts) != 4 || (parts[2] != "base" && parts[2] != "head") {
+			return nil, fmt.Errorf("ref elemento non valido: %q", t.Ref)
+		}
+		if _, ok := s.pv[parts[0]]; !ok {
+			return nil, errUnknownTarget
+		}
+		return map[string]any{"component": parts[0], "scenario": parts[1], "side": parts[2], "selector": parts[3], "html": html}, nil
+	}
+	return nil, fmt.Errorf("tipo di target non valido: %q", t.Kind)
+}
+
+func (s *server) decision(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Decision string `json:"decision"`
+	}
+	if !decodeBody(w, req, &body) {
+		return
+	}
+	if body.Decision != "approved" && body.Decision != "sent_back" {
+		http.Error(w, "decisione non valida", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.done {
+		http.Error(w, "decisione già registrata", http.StatusConflict)
+		return
+	}
+	s.r.Decision = body.Decision
+	if err := review.Save(s.stateDir, s.r); err != nil {
+		s.r.Decision = ""
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.done = true
+	select { // il canale è bufferizzato in Serve; senza lettore la decisione si perde senza bloccare
+	case s.decided <- body.Decision:
+	default:
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) change(key string) (model.Change, bool) {
+	for _, c := range s.r.Changes {
+		if c.Key == key {
+			return c, true
+		}
+	}
+	return model.Change{}, false
+}
+
+func (s *server) request(id string) (model.Request, bool) {
+	if id == "" {
+		return model.Request{}, false
+	}
+	for _, q := range s.r.Requests {
+		if q.ID == id {
+			return q, true
+		}
+	}
+	return model.Request{}, false
+}
+
+func (s *server) render(w http.ResponseWriter, t *template.Template, data any) {
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(buf.Bytes())
+}
+
+// decodeBody legge il JSON della richiesta; in caso di errore risponde 400 e restituisce false.
+func decodeBody(w http.ResponseWriter, req *http.Request, v any) bool {
+	if err := json.NewDecoder(req.Body).Decode(v); err != nil {
+		http.Error(w, "JSON non valido: "+err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
