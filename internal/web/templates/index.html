@@ -12,10 +12,19 @@ pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap
 .low { background: #d8f0d8; }
 .approved { opacity: .6; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.verdict { padding: .5rem .8rem; border-radius: 4px; }
+.verdict ul { margin: .3rem 0 0; }
+.verdict-not-ready { background: #f5c2c2; }
+.verdict-check { background: #f8e0a0; }
+.verdict-ready { background: #c8efc8; }
 </style>
 </head>
 <body>
 <h1>Giro {{.R.N}}</h1>
+<div class="verdict {{.Verdict.Class}}">
+<strong>{{.Verdict.Label}}</strong>
+{{with .Verdict.Reasons}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+</div>
 <p>Intenti: {{len .R.Intents}} · Differenze: alta {{.High}}, media {{.Medium}}, bassa {{.Low}} · Endpoint nuovi: {{.NewEndpoints}} · Modifiche non dichiarate: {{len .R.Undeclared}} · Segnalazioni del revisore: {{len .Findings}}</p>
 
 <h2>Intenti</h2>

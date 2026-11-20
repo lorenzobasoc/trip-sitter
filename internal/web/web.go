@@ -61,6 +61,14 @@ var relevanceLabels = map[string]string{"high": "alta", "medium": "media", "low"
 
 var statusLabels = map[string]string{"confirmed": "confermata", "unverified": "non verificata"}
 
+type verdictStyle struct{ Label, Class string }
+
+var verdictStyles = map[string]verdictStyle{
+	"not_ready": {"Non pronto", "verdict-not-ready"},
+	"check":     {"Da guardare", "verdict-check"},
+	"ready":     {"Pronto per la PR", "verdict-ready"},
+}
+
 type server struct {
 	stateDir string
 	r        *review.Round
@@ -106,6 +114,7 @@ func Serve(ctx context.Context, stateDir string, r *review.Round, pv Previews) (
 
 type indexData struct {
 	R            *review.Round
+	Verdict      verdictView
 	Changes      []changeView
 	High         int
 	Medium       int
@@ -114,6 +123,12 @@ type indexData struct {
 	Open         int
 	Commands     []commandView
 	Findings     []findingView
+}
+
+type verdictView struct {
+	review.Verdict
+	Label string
+	Class string
 }
 
 type changeView struct {
@@ -146,7 +161,9 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	data := indexData{R: s.r, Open: len(open)}
+	v := review.ComputeVerdict(s.r)
+	st := verdictStyles[v.Level]
+	data := indexData{R: s.r, Open: len(open), Verdict: verdictView{Verdict: v, Label: st.Label, Class: st.Class}}
 	for _, c := range s.r.Changes {
 		cv := changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance, Missed: slices.Contains(s.r.Missed, c.Key)}
 		data.Changes = append(data.Changes, cv)

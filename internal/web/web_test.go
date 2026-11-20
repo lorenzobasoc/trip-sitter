@@ -161,6 +161,44 @@ func TestFEPage(t *testing.T) {
 	}
 }
 
+// verdictRound: una sola change alta, nessun hunk non dichiarato né endpoint non testato.
+func verdictRound() *review.Round {
+	return &review.Round{
+		N:       1,
+		Changes: []model.Change{{Key: "k1", Endpoint: "POST /checkout", Kind: "changed", Path: "/total", Base: "90", Head: "85", Relevance: "high"}},
+	}
+}
+
+func TestVerdictNotReady(t *testing.T) {
+	r, stateDir := verdictRound(), t.TempDir()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	for _, want := range []string{"Non pronto", "1 differenza alta non approvata"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("la pagina non contiene %q", want)
+		}
+	}
+}
+
+func TestVerdictAfterApprove(t *testing.T) {
+	r, stateDir := verdictRound(), t.TempDir()
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	if strings.Contains(body, "Non pronto") || !strings.Contains(body, "Pronto per la PR") {
+		t.Fatalf("dopo l'approvazione il verdetto non è \"Pronto per la PR\"")
+	}
+}
+
+func TestVerdictEmptyRound(t *testing.T) {
+	r := &review.Round{N: 1}
+	body := do(t, Handler(t.TempDir(), r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	if !strings.Contains(body, "Pronto per la PR") {
+		t.Fatalf("round vuoto: la pagina non contiene \"Pronto per la PR\"")
+	}
+}
+
 func testFinding() reviewer.Finding {
 	return reviewer.Finding{ID: "f001", File: "app/pricing.py", Line: 12, Text: "sconto applicato due volte", Severity: "high", ConfirmedBy: []string{"k1"}, Status: "confirmed"}
 }
