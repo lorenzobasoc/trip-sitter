@@ -33,6 +33,7 @@ func Generate(ctx context.Context, cfg config.Config, serverURL, outDir string, 
 	harPath := filepath.Join(outDir, "requests.har")
 	args := []string{"run", serverURL + cfg.Backend.OpenAPI,
 		"--max-examples", strconv.Itoa(cfg.Backend.MaxExamples),
+		"--seed", "0", // stesse richieste a ogni giro: le change restano confrontabili tra giri
 		"--report", "har", "--report-dir", outDir, "--report-har-path", harPath}
 	for k, v := range cfg.Headers {
 		args = append(args, "-H", k+":"+v)
@@ -72,6 +73,11 @@ func Generate(ctx context.Context, cfg config.Config, serverURL, outDir string, 
 		}
 		r := model.Request{Method: e.Request.Method, Path: u.RequestURI(), Source: "schemathesis"}
 		if e.Request.PostData != nil && e.Request.PostData.Text != "" {
+			// ponytail: i body non JSON (form, negative testing) vengono scartati, perché json.RawMessage
+			// romperebbe il salvataggio del giro. Se servono, aggiungere un campo body grezzo a model.Request.
+			if !json.Valid([]byte(e.Request.PostData.Text)) {
+				continue
+			}
 			r.Body = json.RawMessage(e.Request.PostData.Text)
 		}
 		key := r.Method + " " + r.Path + " " + string(r.Body)

@@ -126,3 +126,35 @@ func TestGenerateSample(t *testing.T) {
 		t.Fatalf("nessuna richiesta a /coupons tra %d richieste", len(reqs))
 	}
 }
+
+// Schemathesis finto: scrive un HAR fisso e salva gli argomenti ricevuti.
+const fakeSchemathesis = `#!/bin/sh
+echo "$@" > args.txt
+while [ $# -gt 0 ]; do [ "$1" = --report-har-path ] && har="$2"; shift; done
+cat > "$har" <<'HAR'
+{"log":{"entries":[
+ {"request":{"method":"POST","url":"http://x/checkout","postData":{"text":"{\"items\":[]}"}}},
+ {"request":{"method":"POST","url":"http://x/checkout","postData":{"text":"items=1"}}}
+]}}
+HAR
+`
+
+func TestGenerateSeedAndNonJSONBody(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "schemathesis"), []byte(fakeSchemathesis), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	cfg := config.Config{Backend: config.Backend{OpenAPI: "/openapi.json", MaxExamples: 5}}
+	reqs, err := Generate(context.Background(), cfg, "http://x", out, []string{"PATH=" + bin + ":/usr/bin:/bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reqs) != 1 || string(reqs[0].Body) != `{"items":[]}` {
+		t.Fatalf("voluta solo la richiesta con body JSON, ottenuto %+v", reqs)
+	}
+	args, _ := os.ReadFile(filepath.Join(out, "args.txt"))
+	if !strings.Contains(string(args), "--seed") {
+		t.Fatalf("manca --seed negli argomenti: %s", args)
+	}
+}
