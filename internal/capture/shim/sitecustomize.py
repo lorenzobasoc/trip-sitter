@@ -2,6 +2,9 @@
 
 Per ogni richiesta con header x-trip-sitter-id scrive una riga JSON
 {"id", "queries", "calls"} nel file. Ogni import fallito viene ignorato.
+Le chiamate in uscita sono registrate anche se falliscono senza risposta
+(connessione rifiutata, timeout, DNS): in quel caso status è 0 ("nessuna risposta"),
+e l'eccezione viene rilanciata invariata.
 """
 
 import json
@@ -49,12 +52,20 @@ def _patch_httpx():
     send, asend = httpx.Client.send, httpx.AsyncClient.send
 
     def _send(self, request, **kw):
-        resp = send(self, request, **kw)
+        try:
+            resp = send(self, request, **kw)
+        except Exception:
+            _record_call(request.method, str(request.url), 0)  # 0 = nessuna risposta
+            raise
         _record_call(request.method, str(request.url), resp.status_code)
         return resp
 
     async def _asend(self, request, **kw):
-        resp = await asend(self, request, **kw)
+        try:
+            resp = await asend(self, request, **kw)
+        except Exception:
+            _record_call(request.method, str(request.url), 0)  # 0 = nessuna risposta
+            raise
         _record_call(request.method, str(request.url), resp.status_code)
         return resp
 
@@ -68,7 +79,11 @@ def _patch_requests():
     send = requests.Session.send
 
     def _send(self, request, **kw):
-        resp = send(self, request, **kw)
+        try:
+            resp = send(self, request, **kw)
+        except Exception:
+            _record_call(request.method, request.url, 0)  # 0 = nessuna risposta
+            raise
         _record_call(request.method, request.url, resp.status_code)
         return resp
 

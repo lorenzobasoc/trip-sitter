@@ -14,7 +14,7 @@ type Request struct {
 type Call struct {
 	Method string `json:"method"`
 	URL    string `json:"url"`
-	Status int    `json:"status"`
+	Status int    `json:"status"` // 0 = la chiamata è fallita senza risposta (connessione rifiutata, timeout, DNS)
 }
 
 type Response struct {

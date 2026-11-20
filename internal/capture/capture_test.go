@@ -21,6 +21,46 @@ import (
 )
 
 func TestShimCapturesCheckout(t *testing.T) {
+	rates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"rate":1}`)
+	}))
+	t.Cleanup(rates.Close)
+
+	c := checkoutCapture(t, rates.URL, "r001")
+	if len(c.Calls) != 1 {
+		t.Fatalf("calls = %+v, voluto 1", c.Calls)
+	}
+	if c.Calls[0].Status != 200 || c.Calls[0].Method != "GET" || !strings.HasSuffix(c.Calls[0].URL, "/rate") {
+		t.Fatalf("call = %+v", c.Calls[0])
+	}
+	found := false
+	for _, q := range c.Queries {
+		if strings.Contains(q, "SELECT") || strings.Contains(q, "INSERT") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("queries = %q, voluto SELECT o INSERT", c.Queries)
+	}
+}
+
+// Servizio dei tassi giù: la connessione viene rifiutata, il checkout va comunque a 200
+// (pricing.py ignora l'errore), ma la chiamata deve restare registrata con status 0.
+func TestShimRecordsCallWithoutResponse(t *testing.T) {
+	ratesURL := "http://127.0.0.1:" + strconv.Itoa(freePort(t)) // porta appena chiusa
+	c := checkoutCapture(t, ratesURL, "r002")
+	if len(c.Calls) != 1 {
+		t.Fatalf("calls = %+v, voluto 1 con status 0", c.Calls)
+	}
+	if c.Calls[0].Status != 0 || c.Calls[0].Method != "GET" || !strings.HasSuffix(c.Calls[0].URL, "/rate") {
+		t.Fatalf("call = %+v", c.Calls[0])
+	}
+}
+
+// checkoutCapture avvia il backend di base con RATES_URL=ratesURL, invia POST /checkout
+// con header x-trip-sitter-id=reqID e restituisce la capture di quella richiesta.
+func checkoutCapture(t *testing.T, ratesURL, reqID string) Capture {
+	t.Helper()
 	testutil.RequireDeps(t)
 	dir := testutil.NewSampleRepo(t)
 	cfg, err := config.Load(dir)
@@ -38,11 +78,6 @@ func TestShimCapturesCheckout(t *testing.T) {
 	}
 	capFile := filepath.Join(t.TempDir(), "capture.jsonl")
 
-	rates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"rate":1}`)
-	}))
-	t.Cleanup(rates.Close)
-
 	// reset_db: il DB di esempio non è committato, va creato prima di avviare il backend.
 	reset := exec.Command("sh", "-c", cfg.Backend.ResetDB)
 	reset.Dir = backend
@@ -58,7 +93,7 @@ func TestShimCapturesCheckout(t *testing.T) {
 	srv.Env = append(testutil.BackendEnv(),
 		"PYTHONPATH="+shim,
 		"TRIP_SITTER_CAPTURE="+capFile,
-		"RATES_URL="+rates.URL,
+		"RATES_URL="+ratesURL,
 	)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
@@ -72,7 +107,7 @@ func TestShimCapturesCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-trip-sitter-id", "r001")
+	req.Header.Set("x-trip-sitter-id", reqID)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +122,7 @@ func TestShimCapturesCheckout(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		caps, err = Read(capFile)
-		if _, ok := caps["r001"]; ok || time.Now().After(deadline) {
+		if _, ok := caps[reqID]; ok || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -95,25 +130,11 @@ func TestShimCapturesCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, ok := caps["r001"]
+	c, ok := caps[reqID]
 	if !ok {
-		t.Fatalf("manca r001 in %v", caps)
+		t.Fatalf("manca %s in %v", reqID, caps)
 	}
-	if len(c.Calls) != 1 {
-		t.Fatalf("calls = %+v, voluto 1", c.Calls)
-	}
-	if c.Calls[0].Status != 200 || c.Calls[0].Method != "GET" || !strings.HasSuffix(c.Calls[0].URL, "/rate") {
-		t.Fatalf("call = %+v", c.Calls[0])
-	}
-	found := false
-	for _, q := range c.Queries {
-		if strings.Contains(q, "SELECT") || strings.Contains(q, "INSERT") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("queries = %q, voluto SELECT o INSERT", c.Queries)
-	}
+	return c
 }
 
 func TestReadSkipsBadLines(t *testing.T) {
