@@ -128,6 +128,8 @@ type commandView struct {
 }
 
 func (s *server) index(w http.ResponseWriter, req *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	open, err := feedback.Open(s.stateDir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -205,15 +207,18 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 	if !decodeBody(w, req, &body) {
 		return
 	}
-	c, ok := s.change(body.Key)
-	if !ok {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.r.Changes, func(c model.Change) bool { return c.Key == body.Key })
+	if i < 0 {
 		http.Error(w, "change sconosciuta", http.StatusNotFound)
 		return
 	}
-	if err := review.Approve(s.stateDir, c, s.r.N); err != nil {
+	if err := review.Approve(s.stateDir, s.r.Changes[i], s.r.N); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.r.Changes[i].Approved = true // la pagina servita dal round in memoria deve riflettere l'approvazione
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -231,7 +236,9 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "testo vuoto", http.StatusBadRequest)
 		return
 	}
+	s.mu.Lock()
 	ev, err := s.evidence(body.Target, body.HTML)
+	s.mu.Unlock()
 	if errors.Is(err, errUnknownTarget) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return

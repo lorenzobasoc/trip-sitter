@@ -77,6 +77,18 @@ func TestApprove(t *testing.T) {
 	}
 }
 
+func TestApproveShowsOnReload(t *testing.T) {
+	r, stateDir := testRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec := do(t, h, http.MethodGet, "/", "")
+	if !strings.Contains(rec.Body.String(), "approvata") {
+		t.Fatalf("dopo l'approvazione la pagina non mostra \"approvata\"")
+	}
+}
+
 func TestApproveUnknownKey(t *testing.T) {
 	r, stateDir := testRound(t)
 	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"key":"nope"}`)
