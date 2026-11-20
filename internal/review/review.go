@@ -1,0 +1,327 @@
+// Package review orchestra un giro di review: base e head replicati, confronto, rilevanza, approvazioni.
+package review
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha1"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"trip-sitter/internal/backend"
+	"trip-sitter/internal/config"
+	"trip-sitter/internal/diff"
+	"trip-sitter/internal/gen"
+	"trip-sitter/internal/intent"
+	"trip-sitter/internal/model"
+	"trip-sitter/internal/proc"
+	"trip-sitter/internal/workspace"
+)
+
+type Round struct {
+	N          int                      `json:"n"`
+	CreatedAt  time.Time                `json:"created_at"`
+	Area       workspace.Area           `json:"area"`
+	Requests   []model.Request          `json:"requests"`
+	Base       []model.Response         `json:"base"` // primo run di base
+	Head       []model.Response         `json:"head"`
+	Changes    []model.Change           `json:"changes"` // ordinate: alta, media, bassa; poi per endpoint
+	ByIntent   map[string][]intent.Hunk `json:"by_intent"`
+	Undeclared []intent.Hunk            `json:"undeclared"`
+	Intents    []intent.Intent          `json:"intents"`
+	Components []string                 `json:"components"`
+	Decision   string                   `json:"decision"` // "" | "approved" | "sent_back"
+}
+
+// Run esegue un giro su projectDir (stato in <projectDir>/.trip-sitter) senza salvarlo.
+// Se il giro tocca il backend: base due volte, head una volta; gli endpoint nuovi non passano dal confronto.
+func Run(ctx context.Context, projectDir string, cfg config.Config, env []string) (*Round, error) {
+	projectDir, err := filepath.Abs(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	stateDir := filepath.Join(projectDir, ".trip-sitter")
+	files, err := workspace.ChangedFiles(projectDir, cfg.BaseRef)
+	if err != nil {
+		return nil, err
+	}
+	r := &Round{CreatedAt: time.Now(), Area: workspace.Classify(files, cfg), Components: workspace.Components(files, cfg.Frontend)}
+	hunks, err := intent.ChangedHunks(projectDir, cfg.BaseRef)
+	if err != nil {
+		return nil, err
+	}
+	if r.Intents, err = intent.Load(stateDir); err != nil {
+		return nil, err
+	}
+	if r.ByIntent, r.Undeclared, err = intent.Assign(projectDir, hunks, r.Intents); err != nil {
+		return nil, err
+	}
+	if r.Area.BE {
+		if err := runBackend(ctx, projectDir, stateDir, cfg, env, r); err != nil {
+			return nil, err
+		}
+	}
+
+	prev, err := Latest(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	approved, err := Approved(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	r.N = 1
+	if prev != nil {
+		r.N = prev.N + 1
+	}
+	Mark(prev, approved, r)
+	slices.SortStableFunc(r.Changes, func(a, b model.Change) int {
+		return cmp.Or(cmp.Compare(rank(a.Relevance), rank(b.Relevance)), cmp.Compare(a.Endpoint, b.Endpoint))
+	})
+	return r, nil
+}
+
+// runBackend riempie r con richieste, risposte e cambiamenti del backend.
+func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Config, env []string, r *Round) error {
+	base, err := workspace.PrepareBase(projectDir, cfg)
+	if err != nil {
+		return err
+	}
+	reqs, err := generate(ctx, cfg, projectDir, stateDir, env)
+	if err != nil {
+		return err
+	}
+	extra, err := gen.LoadExtra(stateDir)
+	if err != nil {
+		return err
+	}
+	reqs = append(reqs, extra...)
+
+	logDir := filepath.Join(stateDir, "logs")
+	base1, baseOpenAPI, err := sideRun(ctx, cfg, backend.Base, base, reqs, env, logDir)
+	if err != nil {
+		return err
+	}
+	base2, _, err := sideRun(ctx, cfg, backend.Base, base, reqs, env, logDir)
+	if err != nil {
+		return err
+	}
+	head, headOpenAPI, err := sideRun(ctx, cfg, backend.Head, projectDir, reqs, env, logDir)
+	if err != nil {
+		return err
+	}
+	baseTpl, err := gen.Templates(baseOpenAPI)
+	if err != nil {
+		return fmt.Errorf("base: %w", err)
+	}
+	headTpl, err := gen.Templates(headOpenAPI)
+	if err != nil {
+		return fmt.Errorf("head: %w", err)
+	}
+
+	// Gli endpoint si nominano con i template di head, poi quelli di base (per i rimossi).
+	templates := slices.Concat(headTpl, baseTpl)
+	endpoints := make(map[string]string, len(reqs))
+	for _, q := range reqs {
+		endpoints[q.ID] = gen.Endpoint(q.Method, q.Path, templates)
+	}
+	var compared []model.Change
+	for i, q := range reqs {
+		ep := endpoints[q.ID]
+		if slices.Contains(headTpl, ep) && !slices.Contains(baseTpl, ep) {
+			continue // endpoint solo in head: nessun confronto, c'è EndpointChanges
+		}
+		compared = append(compared, diff.Compare(ep, base1[i], head[i])...)
+	}
+	changes := diff.Filter(compared, diff.NoisePaths(endpoints, base1, base2))
+
+	r.Requests, r.Base, r.Head = reqs, base1, head
+	r.Changes = append(EndpointChanges(baseTpl, headTpl), changes...)
+	return nil
+}
+
+// generate avvia il backend di head senza shim solo per Schemathesis, poi lo ferma.
+func generate(ctx context.Context, cfg config.Config, projectDir, stateDir string, env []string) ([]model.Request, error) {
+	if err := backend.ResetDB(ctx, cfg.Backend, projectDir, env); err != nil {
+		return nil, err
+	}
+	logDir := filepath.Join(stateDir, "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return nil, err
+	}
+	logPath := filepath.Join(logDir, "head-gen.log")
+	command := strings.ReplaceAll(cfg.Backend.Start, "{port}", strconv.Itoa(cfg.Backend.Port))
+	p, err := proc.Start(ctx, filepath.Join(projectDir, cfg.Backend.Dir), command, env, logPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = p.Stop() }()
+	serverURL := "http://127.0.0.1:" + strconv.Itoa(cfg.Backend.Port)
+	if err := proc.WaitHTTP(ctx, serverURL+cfg.Backend.Health, 30*time.Second); err != nil {
+		return nil, fmt.Errorf("head non pronto: %w (log: %s)", err, logPath)
+	}
+	return gen.Generate(ctx, cfg, serverURL, filepath.Join(stateDir, "gen"), env)
+}
+
+// sideRun replaya reqs su un lato più una GET all'OpenAPI in coda; restituisce le risposte alle reqs e l'OpenAPI.
+func sideRun(ctx context.Context, cfg config.Config, side backend.Side, dir string, reqs []model.Request, env []string, logDir string) ([]model.Response, []byte, error) {
+	openapi := model.Request{ID: "openapi", Method: http.MethodGet, Path: cfg.Backend.OpenAPI}
+	resps, err := backend.Run(ctx, cfg, side, dir, append(slices.Clone(reqs), openapi), env, logDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	last := resps[len(resps)-1]
+	if last.Status != http.StatusOK {
+		return nil, nil, fmt.Errorf("%s: %s risponde %d", side, cfg.Backend.OpenAPI, last.Status)
+	}
+	return resps[:len(reqs)], last.Body, nil
+}
+
+// EndpointChanges: new-endpoint (media) per i template solo in head, removed-endpoint (alta) per quelli solo in base.
+func EndpointChanges(baseTpl, headTpl []string) []model.Change {
+	var out []model.Change
+	for _, ep := range headTpl {
+		if !slices.Contains(baseTpl, ep) {
+			out = append(out, endpointChange(ep, "new-endpoint", "medium"))
+		}
+	}
+	for _, ep := range baseTpl {
+		if !slices.Contains(headTpl, ep) {
+			out = append(out, endpointChange(ep, "removed-endpoint", "high"))
+		}
+	}
+	return out
+}
+
+func endpointChange(endpoint, kind, relevance string) model.Change {
+	return model.Change{Key: changeKey(endpoint, kind, "", ""), Endpoint: endpoint, Kind: kind, Relevance: relevance}
+}
+
+// changeKey replica la chiave di diff.change (sha1 di endpoint|kind|path normalizzato|head).
+func changeKey(endpoint, kind, path, head string) string {
+	return fmt.Sprintf("%x", sha1.Sum([]byte(endpoint+"|"+kind+"|"+diff.NormalizePath(path)+"|"+head)))
+}
+
+func rank(relevance string) int {
+	switch relevance {
+	case "high":
+		return 0
+	case "medium":
+		return 1
+	}
+	return 2
+}
+
+// Mark imposta New (chiave assente in prev) e Approved (chiave in approved) sulle change di cur.
+func Mark(prev *Round, approved map[string]bool, cur *Round) {
+	seen := map[string]bool{}
+	if prev != nil {
+		for _, c := range prev.Changes {
+			seen[c.Key] = true
+		}
+	}
+	for i := range cur.Changes {
+		cur.Changes[i].New = !seen[cur.Changes[i].Key]
+		cur.Changes[i].Approved = approved[cur.Changes[i].Key]
+	}
+}
+
+func roundsDir(stateDir string) string { return filepath.Join(stateDir, "rounds") }
+
+func approvedPath(stateDir string) string { return filepath.Join(stateDir, "approved.json") }
+
+// Save scrive il giro in <stateDir>/rounds/<N>.json.
+func Save(stateDir string, r *Round) error {
+	return writeJSON(filepath.Join(roundsDir(stateDir), strconv.Itoa(r.N)+".json"), r)
+}
+
+// Latest restituisce il giro con N più alto; senza giri restituisce nil, nil.
+func Latest(stateDir string) (*Round, error) {
+	entries, err := os.ReadDir(roundsDir(stateDir))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	latest := -1
+	for _, e := range entries {
+		if n, err := strconv.Atoi(strings.TrimSuffix(e.Name(), ".json")); err == nil && n > latest {
+			latest = n
+		}
+	}
+	if latest < 0 {
+		return nil, nil
+	}
+	data, err := os.ReadFile(filepath.Join(roundsDir(stateDir), strconv.Itoa(latest)+".json"))
+	if err != nil {
+		return nil, err
+	}
+	var r Round
+	if err := json.Unmarshal(data, &r); err != nil {
+		return nil, fmt.Errorf("giro %d: %w", latest, err)
+	}
+	return &r, nil
+}
+
+// Approve aggiunge c ad approved.json (una volta per chiave), con Path normalizzato.
+func Approve(stateDir string, c model.Change, round int) error {
+	all, err := Approvals(stateDir)
+	if err != nil {
+		return err
+	}
+	for _, a := range all {
+		if a.Key == c.Key {
+			return nil
+		}
+	}
+	all = append(all, model.Approval{Key: c.Key, Endpoint: c.Endpoint, Path: diff.NormalizePath(c.Path), Kind: c.Kind, Round: round})
+	return writeJSON(approvedPath(stateDir), all)
+}
+
+// Approvals legge approved.json; file assente → nil, nil.
+func Approvals(stateDir string) ([]model.Approval, error) {
+	data, err := os.ReadFile(approvedPath(stateDir))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var all []model.Approval
+	if err := json.Unmarshal(data, &all); err != nil {
+		return nil, fmt.Errorf("approved.json: %w", err)
+	}
+	return all, nil
+}
+
+// Approved restituisce le chiavi approvate.
+func Approved(stateDir string) (map[string]bool, error) {
+	all, err := Approvals(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	ok := make(map[string]bool, len(all))
+	for _, a := range all {
+		ok[a.Key] = true
+	}
+	return ok, nil
+}
+
+func writeJSON(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}

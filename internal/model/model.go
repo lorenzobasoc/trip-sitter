@@ -37,3 +37,12 @@ type Change struct {
 	New       bool   `json:"new"`       // non presente nel giro precedente
 	Approved  bool   `json:"approved"`
 }
+
+// Approval è una change approvata; Path è normalizzato con diff.NormalizePath.
+type Approval struct {
+	Key      string `json:"key"`
+	Endpoint string `json:"endpoint"`
+	Path     string `json:"path"`
+	Kind     string `json:"kind"`
+	Round    int    `json:"round"`
+}
