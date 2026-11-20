@@ -11,6 +11,7 @@ import (
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
+	"trip-sitter/internal/reviewer"
 )
 
 func testRound(t *testing.T) (*review.Round, string) {
@@ -157,5 +158,63 @@ func TestFEPage(t *testing.T) {
 	}
 	if rec := do(t, h, http.MethodGet, "/fe/Nope", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("componente sconosciuto = %d, atteso 404", rec.Code)
+	}
+}
+
+func testFinding() reviewer.Finding {
+	return reviewer.Finding{ID: "f001", File: "app/pricing.py", Line: 12, Text: "sconto applicato due volte", Severity: "high", ConfirmedBy: []string{"k1"}, Status: "confirmed"}
+}
+
+func TestIndexFindings(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Findings = []reviewer.Finding{testFinding()}
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
+	for _, want := range []string{"app/pricing.py:12", "confermata", `href="#change-k1"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("la sezione segnalazioni non contiene %q", want)
+		}
+	}
+}
+
+func TestIndexReviewerError(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.ReviewerError = "boom"
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
+	if !strings.Contains(rec.Body.String(), "revisore non disponibile") {
+		t.Fatalf("con ReviewerError la pagina non mostra \"revisore non disponibile\"")
+	}
+}
+
+func TestIndexMissedBadge(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Changes = append(r.Changes, model.Change{Key: "k2", Endpoint: "POST /checkout", Kind: "changed", Path: "/tax", Relevance: "medium"})
+	r.Missed = []string{"k2"}
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
+	if !strings.Contains(rec.Body.String(), "non citata dal revisore") {
+		t.Fatalf("la change non citata non ha il badge")
+	}
+}
+
+func TestCommentOnFindingHasEvidence(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Findings = []reviewer.Finding{testFinding()}
+	body := `{"target":{"kind":"finding","ref":"f001"},"text":"Confermo: lo sconto è doppio."}`
+	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/comments", body); rec.Code != http.StatusOK {
+		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
+	}
+	open, err := feedback.Open(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 1 || open[0].Evidence["file"] != "app/pricing.py" {
+		t.Fatalf("commento aperto = %+v, atteso evidence file app/pricing.py", open)
+	}
+}
+
+func TestCommentOnUnknownFinding(t *testing.T) {
+	r, stateDir := testRound(t)
+	body := `{"target":{"kind":"finding","ref":"f999"},"text":"?"}`
+	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/comments", body); rec.Code != http.StatusNotFound {
+		t.Fatalf("finding sconosciuta = %d, atteso 404", rec.Code)
 	}
 }

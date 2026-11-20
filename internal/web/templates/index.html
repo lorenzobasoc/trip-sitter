@@ -16,7 +16,7 @@ pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap
 </head>
 <body>
 <h1>Giro {{.R.N}}</h1>
-<p>Intenti: {{len .R.Intents}} · Differenze: alta {{.High}}, media {{.Medium}}, bassa {{.Low}} · Endpoint nuovi: {{.NewEndpoints}} · Modifiche non dichiarate: {{len .R.Undeclared}}</p>
+<p>Intenti: {{len .R.Intents}} · Differenze: alta {{.High}}, media {{.Medium}}, bassa {{.Low}} · Endpoint nuovi: {{.NewEndpoints}} · Modifiche non dichiarate: {{len .R.Undeclared}} · Segnalazioni del revisore: {{len .Findings}}</p>
 
 <h2>Intenti</h2>
 {{range .R.Intents}}
@@ -36,9 +36,9 @@ pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap
 
 <h2>Differenze backend</h2>
 {{range .Changes}}
-<div class="{{if .Approved}}approved{{end}}">
+<div id="change-{{.Key}}" class="{{if .Approved}}approved{{end}}">
 <p><span class="badge {{.RelevanceClass}}">{{.RelevanceLabel}}</span> <code>{{.Endpoint}}</code> {{.KindLabel}}{{if .Path}} <code>{{.Path}}</code>{{end}}
-{{if .New}}<span class="badge">nuova</span>{{end}}{{if .Approved}}<span class="badge">approvata</span>{{end}}</p>
+{{if .New}}<span class="badge">nuova</span>{{end}}{{if .Approved}}<span class="badge">approvata</span>{{end}}{{if .Missed}} <span class="badge">non citata dal revisore</span>{{end}}</p>
 <div class="cols">
 <div><strong>Base</strong><pre>{{.Base}}</pre></div>
 <div><strong>Head</strong><pre>{{.Head}}</pre></div>
@@ -51,6 +51,18 @@ pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap
 </div>
 {{else}}<p>Nessuna differenza di backend.</p>
 {{end}}
+
+<h2>Segnalazioni del revisore</h2>
+{{with .R.ReviewerError}}<p>revisore non disponibile: {{.}}</p>
+{{else}}{{range .Findings}}
+<div>
+<p><span class="badge {{.Severity}}">{{.SeverityLabel}}</span> <code>{{.File}}:{{.Line}}</code> · {{.StatusLabel}}</p>
+<p>{{.Text}}</p>
+<p>{{range .ConfirmedBy}}<a href="#change-{{.}}"><code>{{.}}</code></a> {{end}}
+<button data-kind="finding" data-ref="{{.ID}}" onclick="commentOn(this)">Commenta</button></p>
+</div>
+{{else}}<p>Nessuna segnalazione.</p>
+{{end}}{{end}}
 
 <h2>Componenti</h2>
 {{range .R.Components}}<p><a href="/fe/{{.}}">{{.}}</a></p>

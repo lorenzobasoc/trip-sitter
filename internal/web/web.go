@@ -24,6 +24,7 @@ import (
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/preview"
 	"trip-sitter/internal/review"
+	"trip-sitter/internal/reviewer"
 )
 
 // URL è la pagina della review; Serve ascolta su questo indirizzo.
@@ -57,6 +58,8 @@ var kindLabels = map[string]string{
 }
 
 var relevanceLabels = map[string]string{"high": "alta", "medium": "media", "low": "bassa"}
+
+var statusLabels = map[string]string{"confirmed": "confermata", "unverified": "non verificata"}
 
 type server struct {
 	stateDir string
@@ -110,6 +113,7 @@ type indexData struct {
 	NewEndpoints int
 	Open         int
 	Commands     []commandView
+	Findings     []findingView
 }
 
 type changeView struct {
@@ -117,6 +121,13 @@ type changeView struct {
 	KindLabel      string
 	RelevanceLabel string
 	RelevanceClass string
+	Missed         bool
+}
+
+type findingView struct {
+	reviewer.Finding
+	SeverityLabel string
+	StatusLabel   string
 }
 
 type commandView struct {
@@ -137,7 +148,7 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 	}
 	data := indexData{R: s.r, Open: len(open)}
 	for _, c := range s.r.Changes {
-		cv := changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance}
+		cv := changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance, Missed: slices.Contains(s.r.Missed, c.Key)}
 		data.Changes = append(data.Changes, cv)
 		switch c.Relevance {
 		case "high":
@@ -153,6 +164,9 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 	}
 	for _, c := range s.r.Commands {
 		data.Commands = append(data.Commands, commandOf(c))
+	}
+	for _, f := range s.r.Findings {
+		data.Findings = append(data.Findings, findingView{Finding: f, SeverityLabel: relevanceLabels[f.Severity], StatusLabel: statusLabels[f.Status]})
 	}
 	s.render(w, indexTmpl, data)
 }
@@ -279,6 +293,13 @@ func (s *server) evidence(t feedback.Target, html string) (map[string]any, error
 		for _, h := range s.r.Undeclared {
 			if h.File == file && lines == fmt.Sprintf("%d-%d", h.Start, h.End) {
 				return map[string]any{"file": h.File, "lines": lines, "text": h.Text}, nil
+			}
+		}
+		return nil, errUnknownTarget
+	case "finding":
+		for _, f := range s.r.Findings {
+			if f.ID == t.Ref {
+				return map[string]any{"file": f.File, "line": f.Line, "text": f.Text, "confirmed_by": f.ConfirmedBy}, nil
 			}
 		}
 		return nil, errUnknownTarget
