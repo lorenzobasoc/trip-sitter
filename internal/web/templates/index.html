@@ -47,7 +47,7 @@ pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap
 {{range .Changes}}
 <div id="change-{{.Key}}" class="{{if .Approved}}approved{{end}}">
 <p><span class="badge {{.RelevanceClass}}">{{.RelevanceLabel}}</span> <code>{{.Endpoint}}</code> {{.KindLabel}}{{if .Path}} <code>{{.Path}}</code>{{end}}
-{{if .New}}<span class="badge">nuova</span>{{end}}{{if .Approved}}<span class="badge">approvata</span>{{end}}{{if .Missed}} <span class="badge">non citata dal revisore</span>{{end}}</p>
+{{if gt .Count 1}}<span class="badge">in {{.Count}} richieste</span>{{end}}{{if .New}}<span class="badge">nuova</span>{{end}}{{if .Approved}}<span class="badge">approvata</span>{{end}}{{if .Missed}} <span class="badge">non citata dal revisore</span>{{end}}</p>
 <div class="cols">
 <div><strong>Base</strong><pre>{{.Base}}</pre></div>
 <div><strong>Head</strong><pre>{{.Head}}</pre></div>

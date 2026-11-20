@@ -315,3 +315,29 @@ func TestApproveMarksAllWithKey(t *testing.T) {
 		t.Fatalf("dopo l'approvazione di una Key condivisa il verdetto non è \"Pronto per la PR\"")
 	}
 }
+
+func TestIndexGroupsByKey(t *testing.T) {
+	r, stateDir := testRound(t)
+	k1 := model.Change{Key: "k1", Endpoint: "POST /checkout", Kind: "calls", Relevance: "high"}
+	r.Changes = []model.Change{k1, k1, k1, {Key: "k2", Endpoint: "GET /users", Kind: "added", Path: "/x", Relevance: "low"}}
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	if n := strings.Count(body, `id="change-`); n != 2 {
+		t.Fatalf("righe delle differenze = %d, attese 2 (una per Key)", n)
+	}
+	if !strings.Contains(body, "in 3 richieste") {
+		t.Fatalf("la riga della Key k1 non dice \"in 3 richieste\"")
+	}
+	if n := strings.Count(body, `id="change-k1"`); n != 1 {
+		t.Fatalf("id=\"change-k1\" compare %d volte, atteso 1", n)
+	}
+}
+
+func TestSummaryCountsKeys(t *testing.T) {
+	r, stateDir := testRound(t)
+	c := model.Change{Key: "k1", Endpoint: "POST /checkout", Kind: "changed", Path: "/total", Relevance: "high"}
+	r.Changes = []model.Change{c, c, c}
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	if !strings.Contains(body, "Differenze: alta 1,") {
+		t.Fatalf("il riepilogo non conta la Key una volta sola: atteso \"alta 1\"")
+	}
+}

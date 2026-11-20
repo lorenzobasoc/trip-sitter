@@ -134,12 +134,14 @@ type verdictView struct {
 	Class string
 }
 
+// changeView è una riga della pagina: una per Key, con i dati della prima occorrenza.
 type changeView struct {
 	model.Change
 	KindLabel      string
 	RelevanceLabel string
 	RelevanceClass string
 	Missed         bool
+	Count          int // occorrenze della Key nel round
 }
 
 type findingView struct {
@@ -167,10 +169,17 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 	v := review.ComputeVerdict(s.r)
 	st := verdictStyles[v.Level]
 	data := indexData{R: s.r, Open: len(open), Verdict: verdictView{Verdict: v, Label: st.Label, Class: st.Class}}
+	pos := map[string]int{} // Key → indice in data.Changes: la stessa Key compare in più richieste, una riga sola
 	for _, c := range s.r.Changes {
-		cv := changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance, Missed: slices.Contains(s.r.Missed, c.Key)}
-		data.Changes = append(data.Changes, cv)
-		switch c.Relevance {
+		if i, ok := pos[c.Key]; ok {
+			data.Changes[i].Count++
+			continue
+		}
+		pos[c.Key] = len(data.Changes)
+		data.Changes = append(data.Changes, changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance, Missed: slices.Contains(s.r.Missed, c.Key), Count: 1})
+	}
+	for _, cv := range data.Changes {
+		switch cv.Relevance {
 		case "high":
 			data.High++
 		case "medium":
@@ -178,7 +187,7 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 		default:
 			data.Low++
 		}
-		if c.Kind == "new-endpoint" {
+		if cv.Kind == "new-endpoint" {
 			data.NewEndpoints++
 		}
 	}
