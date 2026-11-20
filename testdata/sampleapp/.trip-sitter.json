@@ -1,0 +1,12 @@
+{
+  "copy_files": ["backend/.env"],
+  "backend": {
+    "dir": "backend",
+    "start": "uvicorn app.main:app --port {port}",
+    "reset_db": "python seed.py"
+  },
+  "frontend": {
+    "dir": "frontend",
+    "components": "src/components"
+  }
+}

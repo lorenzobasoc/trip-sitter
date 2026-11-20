@@ -1,0 +1,8 @@
+[
+  {
+    "method": "POST",
+    "path": "/checkout",
+    "headers": {"content-type": "application/json"},
+    "body": {"items": [{"price": 100}]}
+  }
+]

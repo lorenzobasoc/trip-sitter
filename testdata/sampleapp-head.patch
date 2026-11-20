@@ -1,0 +1,77 @@
+diff --git a/backend/app/coupons.py b/backend/app/coupons.py
+new file mode 100644
+index 0000000..96e79e4
+--- /dev/null
++++ b/backend/app/coupons.py
+@@ -0,0 +1,8 @@
++from fastapi import APIRouter
++
++router = APIRouter()
++
++
++@router.get("/coupons")
++def coupons():
++    return [{"code": "WELCOME", "percent": 5}]
+diff --git a/backend/app/main.py b/backend/app/main.py
+index 49f91d2..5452681 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -3,7 +3,9 @@ from datetime import datetime, timezone
+ 
+ from fastapi import FastAPI
+ from pydantic import BaseModel
++from sqlalchemy import func
+ 
++from app.coupons import router as coupons_router
+ from app.db import Order, SessionLocal, User
+ from app.pricing import calcola_sconto
+ 
+@@ -11,6 +13,7 @@ if not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(os.path.abspa
+     raise RuntimeError("manca backend/.env")
+ 
+ app = FastAPI()
++app.include_router(coupons_router)
+ 
+ 
+ class Item(BaseModel):
+@@ -34,11 +37,12 @@ def health():
+ def users():
+     with SessionLocal() as db:
+         rows = db.query(User).order_by(User.name).all()
++        db.query(func.count(User.id)).scalar()
+     return [
+         {
+             "id": u.id,
+             "name": u.name,
+-            "created_at": u.created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
++            "created_at": u.created_at.strftime("%d/%m/%Y"),
+             "last_seen": datetime.now(timezone.utc).isoformat(),
+         }
+         for u in rows
+diff --git a/backend/app/pricing.py b/backend/app/pricing.py
+index d285dc8..b42c5d7 100644
+--- a/backend/app/pricing.py
++++ b/backend/app/pricing.py
+@@ -9,4 +9,8 @@ def calcola_sconto(subtotal: float) -> float:
+         httpx.get(f"{rates_url}/rate", timeout=2)
+     except Exception:
+         pass
+-    return subtotal * 0.10 if subtotal >= 100 else 0.0
++    try:
++        httpx.get(f"{rates_url}/rate", timeout=2)
++    except Exception:
++        pass
++    return subtotal * 0.15 if subtotal >= 100 else 0.0
+diff --git a/frontend/src/components/Cart.tsx b/frontend/src/components/Cart.tsx
+index 827e7c5..0c85af7 100644
+--- a/frontend/src/components/Cart.tsx
++++ b/frontend/src/components/Cart.tsx
+@@ -15,7 +15,7 @@ export default function Cart({ items }: { items: { price: number }[] }) {
+   return (
+     <div>
+       <p>Articoli: {items.length}</p>
+-      <button onClick={pay}>Paga</button>
++      <button onClick={pay}>Procedi al pagamento</button>
+       {total !== null && <p>Totale: {total}</p>}
+     </div>
+   )
