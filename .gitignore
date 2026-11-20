@@ -1,0 +1,3 @@
+testdata/.venv/
+node_modules
+*.db

@@ -1,0 +1,100 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"trip-sitter/internal/config"
+)
+
+const defaultConfig = `{
+  "base_ref": "HEAD",
+  "copy_files": [".env"],
+  "backend": {
+    "dir": "backend",
+    "start": "uvicorn app.main:app --port {port}",
+    "reset_db": "python seed.py"
+  },
+  "frontend": {
+    "dir": "frontend",
+    "components": "src/components"
+  }
+}
+`
+
+var excludeLines = []string{".trip-sitter/", ".trip-sitter-preview/"}
+
+func main() {
+	cmd := ""
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+	switch cmd {
+	case "init":
+		if err := runInit(".", os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "errore:", err)
+			os.Exit(1)
+		}
+	case "review", "mcp":
+		fmt.Fprintf(os.Stderr, "%s: non implementato\n", cmd)
+		os.Exit(1)
+	default:
+		fmt.Fprintln(os.Stderr, "uso: trip-sitter init | review [--hook] | mcp")
+		os.Exit(2)
+	}
+}
+
+// runInit crea .trip-sitter.json (se manca) e esclude lo stato del tool da git.
+func runInit(dir string, out io.Writer) error {
+	exclude, err := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").Output()
+	if err != nil {
+		return fmt.Errorf("%s non è un repository git: esegui `git init` prima", dir)
+	}
+	excludePath := strings.TrimSpace(string(exclude))
+
+	cfgPath := filepath.Join(dir, config.FileName)
+	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
+		if err := os.WriteFile(cfgPath, []byte(defaultConfig), 0o644); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "creato %s\n", cfgPath)
+	} else {
+		fmt.Fprintf(out, "%s esiste già, non lo modifico\n", cfgPath)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
+		return err
+	}
+	cur, err := os.ReadFile(excludePath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	have := map[string]bool{}
+	for _, l := range strings.Split(string(cur), "\n") {
+		have[strings.TrimSpace(l)] = true
+	}
+	add := ""
+	for _, l := range excludeLines {
+		if !have[l] {
+			add += l + "\n"
+		}
+	}
+	if add != "" {
+		if len(cur) > 0 && !strings.HasSuffix(string(cur), "\n") {
+			add = "\n" + add
+		}
+		f, err := os.OpenFile(excludePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if _, err := f.WriteString(add); err != nil {
+			return err
+		}
+	}
+	return nil
+}
