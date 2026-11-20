@@ -6,11 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+
+	"trip-sitter/internal/workspace"
 )
 
 type Intent struct {
@@ -71,17 +72,17 @@ func Load(stateDir string) ([]Intent, error) {
 
 // ChangedHunks elenca gli hunk di head rispetto a baseRef; i file non tracciati sono un hunk intero.
 func ChangedHunks(projectDir, baseRef string) ([]Hunk, error) {
-	out, err := git(projectDir, "-c", "core.quotepath=off", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", baseRef)
+	out, err := workspace.Git(projectDir, "-c", "core.quotepath=off", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", baseRef)
 	if err != nil {
 		return nil, err
 	}
 	hunks := parseDiff(out)
-	untracked, err := git(projectDir, "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, err := workspace.Git(projectDir, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range strings.Split(untracked, "\x00") {
-		if f == "" || isToolState(f) {
+		if f == "" || workspace.IsToolState(f) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(projectDir, f))
@@ -148,7 +149,7 @@ func parseDiff(out string) []Hunk {
 	var body []string
 	inHunk := false
 	closeHunk := func() {
-		if h != nil && !isToolState(h.File) {
+		if h != nil && !workspace.IsToolState(h.File) {
 			h.Text = strings.Join(body, "\n")
 			hunks = append(hunks, *h)
 		}
@@ -228,26 +229,4 @@ func wholeFile(file string, data []byte) Hunk {
 		n = 1
 	}
 	return Hunk{File: file, Start: 1, End: n, Text: strings.TrimSuffix(text, "\n")}
-}
-
-func isToolState(path string) bool {
-	for _, seg := range strings.Split(path, "/") {
-		if strings.HasPrefix(seg, ".trip-sitter") {
-			return true
-		}
-	}
-	return false
-}
-
-// git esegue git nella directory e restituisce stdout; come workspace.git, ma non esportato.
-func git(dir string, args ...string) (string, error) {
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
-	if err != nil {
-		msg := err.Error()
-		if ee, ok := err.(*exec.ExitError); ok {
-			msg += ": " + strings.TrimSpace(string(ee.Stderr))
-		}
-		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
-	}
-	return string(out), nil
 }

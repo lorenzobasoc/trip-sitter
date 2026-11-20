@@ -14,7 +14,8 @@ import (
 
 type Area struct{ BE, FE bool }
 
-func git(dir string, args ...string) (string, error) {
+// Git esegue git in dir e restituisce stdout; l'errore include stderr.
+func Git(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
 	if err != nil {
 		msg := err.Error()
@@ -34,15 +35,15 @@ func PrepareBase(projectDir string, cfg config.Config) (string, error) {
 	}
 	base := filepath.Join(projectDir, ".trip-sitter", "worktrees", "base")
 	if _, err := os.Stat(base); err == nil {
-		if _, err := git(projectDir, "worktree", "remove", "--force", base); err != nil {
+		if _, err := Git(projectDir, "worktree", "remove", "--force", base); err != nil {
 			return "", fmt.Errorf("impossibile rimuovere il worktree base: %w", err)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(base), 0o755); err != nil {
 		return "", err
 	}
-	_, _ = git(projectDir, "worktree", "prune")
-	if _, err := git(projectDir, "worktree", "add", "--force", "--detach", base, cfg.BaseRef); err != nil {
+	_, _ = Git(projectDir, "worktree", "prune")
+	if _, err := Git(projectDir, "worktree", "add", "--force", "--detach", base, cfg.BaseRef); err != nil {
 		return "", fmt.Errorf("impossibile creare il worktree base su %s: %w", cfg.BaseRef, err)
 	}
 	for _, f := range cfg.CopyFiles {
@@ -77,17 +78,17 @@ func PrepareBase(projectDir string, cfg config.Config) (string, error) {
 
 // ChangedFiles elenca i file tracciati modificati rispetto a baseRef più i non tracciati.
 func ChangedFiles(projectDir, baseRef string) ([]string, error) {
-	tracked, err := git(projectDir, "diff", "--name-only", "-z", baseRef)
+	tracked, err := Git(projectDir, "diff", "--name-only", "-z", baseRef)
 	if err != nil {
 		return nil, err
 	}
-	untracked, err := git(projectDir, "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, err := Git(projectDir, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}
 	var files []string
 	for _, f := range strings.Split(tracked+untracked, "\x00") {
-		if f != "" && !isToolState(f) {
+		if f != "" && !IsToolState(f) {
 			files = append(files, f)
 		}
 	}
@@ -95,7 +96,8 @@ func ChangedFiles(projectDir, baseRef string) ([]string, error) {
 	return slices.Compact(files), nil
 }
 
-func isToolState(path string) bool {
+// IsToolState dice se il percorso è stato del tool (.trip-sitter*).
+func IsToolState(path string) bool {
 	for _, seg := range strings.Split(path, "/") {
 		if strings.HasPrefix(seg, ".trip-sitter") {
 			return true
