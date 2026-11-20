@@ -18,9 +18,10 @@ func ComputeVerdict(r *Round) Verdict {
 	approved := make(map[string]bool, len(r.Changes))
 	var high, medium int
 	for _, c := range r.Changes {
+		_, seen := approved[c.Key]
 		approved[c.Key] = c.Approved
-		if c.Approved {
-			continue
+		if c.Approved || seen {
+			continue // una Key conta una volta sola, anche se compare in più richieste
 		}
 		switch c.Relevance {
 		case "high":

@@ -70,3 +70,13 @@ func TestVerdictPlural(t *testing.T) {
 		}
 	}
 }
+
+func TestVerdictCountsKeysOnce(t *testing.T) {
+	r := &Round{Changes: []model.Change{
+		{Key: "k1", Relevance: "medium"}, {Key: "k1", Relevance: "medium"}, {Key: "k1", Relevance: "medium"},
+	}}
+	v := ComputeVerdict(r)
+	if len(v.Reasons) != 1 || v.Reasons[0] != "1 differenza media non approvata" {
+		t.Fatalf("reasons = %v", v.Reasons)
+	}
+}
