@@ -2,6 +2,7 @@
 package evidence
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -76,30 +77,23 @@ func Record(stateDir string, payload io.Reader) error {
 }
 
 // Since restituisce i comandi registrati dopo t, in ordine di registrazione; senza file, nessun comando.
+// Le righe illeggibili (es. una scrittura interrotta) si saltano: una prova persa non deve bloccare la review.
 func Since(stateDir string, t time.Time) ([]Command, error) {
-	f, err := os.Open(filepath.Join(stateDir, logName))
+	data, err := os.ReadFile(filepath.Join(stateDir, logName))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	var out []Command
-	dec := json.NewDecoder(f)
-	for {
+	for _, line := range bytes.Split(data, []byte("\n")) {
 		var c Command
-		err := dec.Decode(&c)
-		if err == io.EOF {
-			return out, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", logName, err)
-		}
-		if c.Time.After(t) {
+		if json.Unmarshal(line, &c) == nil && c.Time.After(t) {
 			out = append(out, c)
 		}
 	}
+	return out, nil
 }
 
 // tail tiene gli ultimi maxOutput caratteri. Si conta in rune, quindi non si spezza mai un carattere UTF-8:

@@ -112,3 +112,15 @@ func TestSince(t *testing.T) {
 		t.Fatalf("senza file: %+v, %v", got, err)
 	}
 }
+
+func TestSinceSkipsCorruptLines(t *testing.T) {
+	dir := t.TempDir()
+	good := `{"time":"2026-01-01T00:00:00Z","command":"pytest -q"}`
+	if err := os.WriteFile(filepath.Join(dir, "commands.jsonl"), []byte(good+"\n{\"time\":\"2026-01-0\n"+good+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Since(dir, time.Time{})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %d comandi, err %v", len(got), err)
+	}
+}
