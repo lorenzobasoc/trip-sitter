@@ -45,6 +45,7 @@ type Round struct {
 	Commands   []evidence.Command       `json:"commands"` // comandi Bash dell'agente dal giro precedente
 	Findings   []reviewer.Finding       `json:"findings"` // segnalazioni del revisore AI
 	Missed     []string                 `json:"missed"`   // Key delle change alte/medie che nessuna segnalazione cita
+	Untested   []string                 `json:"untested"` // template di head che nessuna richiesta raggiunge
 	// ReviewerError: revisore non disponibile (il giro va avanti comunque).
 	ReviewerError string `json:"reviewer_error,omitempty"`
 }
@@ -165,6 +166,7 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	for _, q := range reqs {
 		endpoints[q.ID] = gen.Endpoint(q.Method, q.Path, templates)
 	}
+	r.Untested = untested(headTpl, endpoints)
 	var compared []model.Change
 	for i, q := range reqs {
 		ep := endpoints[q.ID]
@@ -201,6 +203,21 @@ func generate(ctx context.Context, cfg config.Config, projectDir, stateDir strin
 		return nil, fmt.Errorf("head non pronto: %w (log: %s)", err, logPath)
 	}
 	return gen.Generate(ctx, cfg, serverURL, filepath.Join(stateDir, "gen"), env)
+}
+
+// untested: template di head che nessun endpoint di una richiesta raggiunge.
+func untested(headTpl []string, endpoints map[string]string) []string {
+	hit := make(map[string]bool, len(endpoints))
+	for _, ep := range endpoints {
+		hit[ep] = true
+	}
+	var out []string
+	for _, t := range headTpl {
+		if !hit[t] {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // skipCompare: niente confronto per gli endpoint solo in head (c'è EndpointChanges) e per i metodi non

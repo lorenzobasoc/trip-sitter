@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -172,5 +173,15 @@ func TestRunReviewerFailureKeepsRound(t *testing.T) {
 	}
 	if r.ReviewerError == "" || len(r.Findings) != 0 {
 		t.Fatalf("ReviewerError = %q, Findings = %+v", r.ReviewerError, r.Findings)
+	}
+}
+
+func TestUntested(t *testing.T) {
+	got := untested([]string{"GET /coupons", "GET /users"}, map[string]string{"r001": "GET /users", "r002": "GET /users"})
+	if !slices.Equal(got, []string{"GET /coupons"}) {
+		t.Fatalf("untested = %v", got)
+	}
+	if got := untested([]string{"GET /users"}, map[string]string{"r001": "GET /users"}); len(got) != 0 {
+		t.Fatalf("untested tutto coperto = %v", got)
 	}
 }
