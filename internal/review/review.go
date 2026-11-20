@@ -4,7 +4,6 @@ package review
 import (
 	"cmp"
 	"context"
-	"crypto/sha1"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -135,8 +134,8 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	var compared []model.Change
 	for i, q := range reqs {
 		ep := endpoints[q.ID]
-		if slices.Contains(headTpl, ep) && !slices.Contains(baseTpl, ep) {
-			continue // endpoint solo in head: nessun confronto, c'è EndpointChanges
+		if skipCompare(ep, q.Path, baseTpl, headTpl) {
+			continue
 		}
 		compared = append(compared, diff.Compare(ep, base1[i], head[i])...)
 	}
@@ -170,6 +169,26 @@ func generate(ctx context.Context, cfg config.Config, projectDir, stateDir strin
 	return gen.Generate(ctx, cfg, serverURL, filepath.Join(stateDir, "gen"), env)
 }
 
+// skipCompare: niente confronto per gli endpoint solo in head (c'è EndpointChanges) e per i metodi non
+// dichiarati su un path che esiste da un solo lato (404 contro 405 non dice nulla di più).
+func skipCompare(ep, path string, baseTpl, headTpl []string) bool {
+	if slices.Contains(baseTpl, ep) {
+		return false
+	}
+	return slices.Contains(headTpl, ep) || hasPath(baseTpl, path) != hasPath(headTpl, path)
+}
+
+// hasPath dice se path corrisponde a un template, con qualunque metodo.
+func hasPath(templates []string, path string) bool {
+	for _, t := range templates {
+		m, _, _ := strings.Cut(t, " ")
+		if gen.Endpoint(m, path, []string{t}) == t {
+			return true
+		}
+	}
+	return false
+}
+
 // sideRun replaya reqs su un lato più una GET all'OpenAPI in coda; restituisce le risposte alle reqs e l'OpenAPI.
 func sideRun(ctx context.Context, cfg config.Config, side backend.Side, dir string, reqs []model.Request, env []string, logDir string) ([]model.Response, []byte, error) {
 	openapi := model.Request{ID: "openapi", Method: http.MethodGet, Path: cfg.Backend.OpenAPI}
@@ -201,12 +220,7 @@ func EndpointChanges(baseTpl, headTpl []string) []model.Change {
 }
 
 func endpointChange(endpoint, kind, relevance string) model.Change {
-	return model.Change{Key: changeKey(endpoint, kind, "", ""), Endpoint: endpoint, Kind: kind, Relevance: relevance}
-}
-
-// changeKey replica la chiave di diff.change (sha1 di endpoint|kind|path normalizzato|head).
-func changeKey(endpoint, kind, path, head string) string {
-	return fmt.Sprintf("%x", sha1.Sum([]byte(endpoint+"|"+kind+"|"+diff.NormalizePath(path)+"|"+head)))
+	return model.Change{Key: diff.Key(endpoint, kind, "", ""), Endpoint: endpoint, Kind: kind, Relevance: relevance}
 }
 
 func rank(relevance string) int {

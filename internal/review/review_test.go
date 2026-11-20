@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 
 	"trip-sitter/internal/config"
@@ -109,8 +110,33 @@ func TestRunSample(t *testing.T) {
 		if c.Endpoint == "GET /coupons" && c.Kind == "new-endpoint" {
 			coupons = true
 		}
+		if strings.HasSuffix(c.Endpoint, " /coupons") && c.Kind != "new-endpoint" {
+			t.Errorf("rumore sul path nuovo: %+v", c)
+		}
 	}
 	if !total || !coupons {
 		t.Fatalf("changes = %+v", r.Changes)
+	}
+}
+
+func TestSkipCompare(t *testing.T) {
+	base := []string{"GET /users/{id}", "GET /old"}
+	head := []string{"GET /users/{id}", "GET /coupons", "POST /users/{id}"}
+	cases := []struct {
+		ep, path string
+		want     bool
+	}{
+		{"GET /coupons", "/coupons", true},     // endpoint solo in head
+		{"POST /users/{id}", "/users/7", true}, // metodo nuovo su path esistente
+		{"DELETE /coupons", "/coupons", true},  // metodo non dichiarato su path nuovo: 404 vs 405
+		{"DELETE /old", "/old", true},          // metodo non dichiarato su path rimosso: 405 vs 404
+		{"GET /old", "/old", false},            // endpoint rimosso: si confronta
+		{"GET /users/{id}", "/users/7", false}, // endpoint su entrambi
+		{"DELETE /users/7", "/users/7", false}, // non dichiarato su entrambi: 405 vs 405
+	}
+	for _, c := range cases {
+		if got := skipCompare(c.ep, c.path, base, head); got != c.want {
+			t.Errorf("%s: got %v want %v", c.ep, got, c.want)
+		}
 	}
 }

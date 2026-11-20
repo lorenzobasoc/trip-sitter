@@ -160,10 +160,14 @@ func compareValue(endpoint, requestID string, base, head any, path string, chang
 	*changes = append(*changes, change(endpoint, requestID, "changed", path, jsonText(base), jsonText(head), "high"))
 }
 
+// Key è la chiave stabile di una change: sha1 di endpoint|kind|path normalizzato|head.
+func Key(endpoint, kind, path, head string) string {
+	return fmt.Sprintf("%x", sha1.Sum([]byte(endpoint+"|"+kind+"|"+NormalizePath(path)+"|"+head)))
+}
+
 func change(endpoint, requestID, kind, path, base, head, relevance string) model.Change {
-	key := fmt.Sprintf("%x", sha1.Sum([]byte(endpoint+"|"+kind+"|"+NormalizePath(path)+"|"+head)))
 	return model.Change{
-		Key:       key,
+		Key:       Key(endpoint, kind, path, head),
 		RequestID: requestID,
 		Endpoint:  endpoint,
 		Kind:      kind,
