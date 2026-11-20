@@ -252,7 +252,11 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.r.Changes[i].Approved = true // la pagina servita dal round in memoria deve riflettere l'approvazione
+	for j := range s.r.Changes { // stessa Key in più richieste: le approvo tutte, pagina e verdetto leggono da qui
+		if s.r.Changes[j].Key == body.Key {
+			s.r.Changes[j].Approved = true
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

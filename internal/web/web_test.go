@@ -299,3 +299,19 @@ func TestAcceptRuleHidesSuggestion(t *testing.T) {
 		t.Fatalf("dopo Accetta la regola è ancora in pagina")
 	}
 }
+
+func TestApproveMarksAllWithKey(t *testing.T) {
+	r, stateDir := verdictRound(), t.TempDir()
+	r.Changes = append(r.Changes, model.Change{Key: "k1", Endpoint: "POST /checkout", Kind: "changed", Path: "/total", Base: "90", Head: "85", Relevance: "high"})
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	if strings.Contains(body, `data-key="k1"`) {
+		t.Fatalf("dopo l'approvazione la seconda change con Key k1 mostra ancora \"Approva\"")
+	}
+	if strings.Contains(body, "Non pronto") || !strings.Contains(body, "Pronto per la PR") {
+		t.Fatalf("dopo l'approvazione di una Key condivisa il verdetto non è \"Pronto per la PR\"")
+	}
+}
