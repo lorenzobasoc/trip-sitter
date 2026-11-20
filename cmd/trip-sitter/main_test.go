@@ -57,3 +57,20 @@ func TestInitNotGitRepo(t *testing.T) {
 		t.Fatalf("errore inatteso: %v", err)
 	}
 }
+
+func TestInitPrintsSnippets(t *testing.T) {
+	var out bytes.Buffer
+	if err := runInit(gitInit(t), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"command": "trip-sitter review --hook"`,
+		`"timeout": 1800`,
+		`"Stop"`,
+		"claude mcp add trip-sitter -- trip-sitter mcp",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output di init non contiene %q:\n%s", want, out.String())
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -8,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"trip-sitter/internal/agent"
 	"trip-sitter/internal/config"
 )
 
@@ -28,6 +32,21 @@ const defaultConfig = `{
 
 var excludeLines = []string{".trip-sitter/", ".trip-sitter-preview/"}
 
+// settingsSnippet va in .claude/settings.json; init non lo scrive da solo.
+const settingsSnippet = `{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "trip-sitter review --hook", "timeout": 1800 }
+        ]
+      }
+    ]
+  }
+}`
+
+const mcpCommand = "claude mcp add trip-sitter -- trip-sitter mcp"
+
 func main() {
 	cmd := ""
 	if len(os.Args) > 1 {
@@ -39,13 +58,27 @@ func main() {
 			fmt.Fprintln(os.Stderr, "errore:", err)
 			os.Exit(1)
 		}
-	case "review", "mcp":
+	case "mcp":
+		if err := runMCP(); err != nil {
+			fmt.Fprintln(os.Stderr, "errore:", err)
+			os.Exit(1)
+		}
+	case "review":
 		fmt.Fprintf(os.Stderr, "%s: non implementato\n", cmd)
 		os.Exit(1)
 	default:
 		fmt.Fprintln(os.Stderr, "uso: trip-sitter init | review [--hook] | mcp")
 		os.Exit(2)
 	}
+}
+
+// runMCP serve il server MCP su stdio, con lo stato della directory corrente.
+func runMCP() error {
+	dir, err := filepath.Abs(".")
+	if err != nil {
+		return err
+	}
+	return agent.NewMCPServer(filepath.Join(dir, ".trip-sitter")).Run(context.Background(), &mcp.StdioTransport{})
 }
 
 // runInit crea .trip-sitter.json (se manca) e esclude lo stato del tool da git.
@@ -96,5 +129,8 @@ func runInit(dir string, out io.Writer) error {
 			return err
 		}
 	}
+
+	fmt.Fprintf(out, "\nAggiungi a .claude/settings.json (non lo modifico):\n%s\n", settingsSnippet)
+	fmt.Fprintf(out, "\nRegistra il server MCP:\n  %s\n", mcpCommand)
 	return nil
 }

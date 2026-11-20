@@ -1,0 +1,73 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"trip-sitter/internal/config"
+	"trip-sitter/internal/feedback"
+	"trip-sitter/internal/review"
+	"trip-sitter/internal/workspace"
+)
+
+// StopHook esegue un giro quando l'agente si ferma e attende la decisione di serve.
+// Nessun file cambiato: esce senza output. "approved": nessun output.
+// "sent_back": stdout {"decision":"block","reason":...} con i commenti aperti, poi li segna come inviati.
+// L'input del hook (stop_hook_active compreso) non cambia il giro: ogni Stop con modifiche ne apre uno nuovo.
+func StopHook(ctx context.Context, projectDir string, stdin io.Reader, stdout io.Writer, serve func(*review.Round) (string, error)) error {
+	if _, err := io.Copy(io.Discard, stdin); err != nil {
+		return err
+	}
+	cfg, err := config.Load(projectDir)
+	if err != nil {
+		return err
+	}
+	files, err := workspace.ChangedFiles(projectDir, cfg.BaseRef)
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	r, err := review.Run(ctx, projectDir, cfg, os.Environ())
+	if err != nil {
+		return err
+	}
+	stateDir := filepath.Join(projectDir, ".trip-sitter")
+	if err := review.Save(stateDir, r); err != nil {
+		return err
+	}
+	decision, err := serve(r)
+	if err != nil {
+		return err
+	}
+	r.Decision = decision
+	if err := review.Save(stateDir, r); err != nil {
+		return err
+	}
+	switch decision {
+	case "approved":
+		return nil
+	case "sent_back":
+		open, err := feedback.Open(stateDir)
+		if err != nil {
+			return err
+		}
+		if len(open) == 0 {
+			return nil
+		}
+		ids := make([]string, len(open))
+		for i, c := range open {
+			ids[i] = c.ID
+		}
+		if err := json.NewEncoder(stdout).Encode(map[string]string{"decision": "block", "reason": feedback.Format(open)}); err != nil {
+			return err
+		}
+		return feedback.MarkSent(stateDir, ids)
+	}
+	return fmt.Errorf("decisione sconosciuta %q", decision)
+}
