@@ -19,12 +19,14 @@ import (
 	"sync"
 	"time"
 
+	"trip-sitter/internal/diff"
 	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/feedback"
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/preview"
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/reviewer"
+	"trip-sitter/internal/rules"
 )
 
 // URL è la pagina della review; Serve ascolta su questo indirizzo.
@@ -86,6 +88,7 @@ func Handler(stateDir string, r *review.Round, pv Previews, decided chan<- strin
 	mux.HandleFunc("GET /fe/{component}", s.fe)
 	mux.HandleFunc("POST /api/approve", s.approve)
 	mux.HandleFunc("POST /api/comments", s.comment)
+	mux.HandleFunc("POST /api/rules", s.acceptRule)
 	mux.HandleFunc("POST /api/decision", s.decision)
 	return mux
 }
@@ -250,6 +253,32 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	s.r.Changes[i].Approved = true // la pagina servita dal round in memoria deve riflettere l'approvazione
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// acceptRule salva la regola proposta e la toglie dalle proposte della pagina servita.
+func (s *server) acceptRule(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Endpoint string `json:"endpoint"`
+		Path     string `json:"path"`
+	}
+	if !decodeBody(w, req, &body) {
+		return
+	}
+	if body.Endpoint == "" || body.Path == "" {
+		http.Error(w, "endpoint e path sono obbligatori", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := rules.Add(s.stateDir, rules.Rule{Endpoint: body.Endpoint, Path: body.Path, Action: "ignore"}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	p := diff.NormalizePath(body.Path)
+	s.r.SuggestedRules = slices.DeleteFunc(s.r.SuggestedRules, func(x rules.Rule) bool {
+		return x.Endpoint == body.Endpoint && diff.NormalizePath(x.Path) == p
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 

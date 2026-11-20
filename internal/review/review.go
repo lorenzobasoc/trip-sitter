@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/proc"
 	"trip-sitter/internal/reviewer"
+	"trip-sitter/internal/rules"
 	"trip-sitter/internal/workspace"
 )
 
@@ -46,6 +48,8 @@ type Round struct {
 	Findings   []reviewer.Finding       `json:"findings"` // segnalazioni del revisore AI
 	Missed     []string                 `json:"missed"`   // Key delle change alte/medie che nessuna segnalazione cita
 	Untested   []string                 `json:"untested"` // template di head che nessuna richiesta raggiunge
+	// SuggestedRules: regole proposte dalle approvazioni ripetute (feature 13), calcolate a ogni giro.
+	SuggestedRules []rules.Rule `json:"suggested_rules"`
 	// ReviewerError: revisore non disponibile (il giro va avanti comunque).
 	ReviewerError string `json:"reviewer_error,omitempty"`
 }
@@ -96,6 +100,15 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 	if r.Commands, err = evidence.Since(stateDir, since); err != nil {
 		return nil, err
 	}
+	apps, err := Approvals(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := rules.Load(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	r.SuggestedRules = rules.Suggest(apps, stored)
 	Mark(prev, approved, r)
 	slices.SortStableFunc(r.Changes, func(a, b model.Change) int {
 		return cmp.Or(cmp.Compare(rank(a.Relevance), rank(b.Relevance)), cmp.Compare(a.Endpoint, b.Endpoint))
@@ -124,6 +137,10 @@ func diffText(hunks []intent.Hunk) string {
 
 // runBackend riempie r con richieste, risposte e cambiamenti del backend.
 func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Config, env []string, r *Round) error {
+	stored, err := rules.Load(stateDir)
+	if err != nil {
+		return err
+	}
 	base, err := workspace.PrepareBase(projectDir, cfg)
 	if err != nil {
 		return err
@@ -175,7 +192,9 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 		}
 		compared = append(compared, diff.Compare(ep, base1[i], head[i])...)
 	}
-	changes := diff.Filter(compared, diff.NoisePaths(endpoints, base1, base2))
+	noise := diff.NoisePaths(endpoints, base1, base2)
+	maps.Copy(noise, rules.NoiseKeys(stored))
+	changes := diff.Filter(compared, noise)
 
 	r.Requests, r.Base, r.Head = reqs, base1, head
 	r.Changes = append(EndpointChanges(baseTpl, headTpl), changes...)

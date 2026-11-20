@@ -61,6 +61,13 @@ pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap
 {{else}}<p>Nessuna differenza di backend.</p>
 {{end}}
 
+<h2>Regole proposte</h2>
+{{range .R.SuggestedRules}}
+<p>Ignora <code>{{.Path}}</code> in <code>{{.Endpoint}}</code>
+<button data-endpoint="{{.Endpoint}}" data-path="{{.Path}}" onclick="acceptRule(this)">Accetta</button></p>
+{{else}}<p>Nessuna regola proposta.</p>
+{{end}}
+
 <h2>Segnalazioni del revisore</h2>
 {{with .R.ReviewerError}}<p>revisore non disponibile: {{.}}</p>
 {{else}}{{range .Findings}}
@@ -102,6 +109,7 @@ function send(url, body) {
 }
 function reloadOn(p) { return p.then(res => { if (res) location.reload(); }); }
 function approve(btn) { reloadOn(send('/api/approve', {key: btn.dataset.key})); }
+function acceptRule(btn) { reloadOn(send('/api/rules', {endpoint: btn.dataset.endpoint, path: btn.dataset.path})); }
 function commentOn(btn) {
   const text = prompt('Commento:');
   if (!text) return;

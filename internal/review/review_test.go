@@ -12,6 +12,7 @@ import (
 
 	"trip-sitter/internal/config"
 	"trip-sitter/internal/model"
+	"trip-sitter/internal/rules"
 	"trip-sitter/internal/testutil"
 )
 
@@ -146,8 +147,9 @@ func TestSkipCompare(t *testing.T) {
 	}
 }
 
-// TestRunReviewerFailureKeepsRound: un revisore che fallisce non blocca il giro, l'errore finisce in ReviewerError.
-func TestRunReviewerFailureKeepsRound(t *testing.T) {
+// newRepo: repo git con README.md "uno" committato; il test ci scrive sopra per avere una modifica.
+func newRepo(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	git := func(args ...string) {
 		t.Helper()
@@ -165,6 +167,12 @@ func TestRunReviewerFailureKeepsRound(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("due\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+// TestRunReviewerFailureKeepsRound: un revisore che fallisce non blocca il giro, l'errore finisce in ReviewerError.
+func TestRunReviewerFailureKeepsRound(t *testing.T) {
+	dir := newRepo(t)
 	cfg := config.Config{BaseRef: "HEAD", Reviewer: config.Reviewer{Command: "false"}}
 
 	r, err := Run(context.Background(), dir, cfg, os.Environ())
@@ -183,5 +191,30 @@ func TestUntested(t *testing.T) {
 	}
 	if got := untested([]string{"GET /users"}, map[string]string{"r001": "GET /users"}); len(got) != 0 {
 		t.Fatalf("untested tutto coperto = %v", got)
+	}
+}
+
+// TestRunSuggestsRules: le regole proposte si calcolano in Run anche senza backend (qui il diff non tocca il BE).
+func TestRunSuggestsRules(t *testing.T) {
+	dir := newRepo(t)
+	stateDir := filepath.Join(dir, ".trip-sitter")
+	change := func(key, path string) model.Change {
+		return model.Change{Key: key, Endpoint: "GET /users", Kind: "changed", Path: path, Relevance: "high"}
+	}
+	if err := Approve(stateDir, change("a", "/0/last_seen"), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := Approve(stateDir, change("b", "/1/last_seen"), 2); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{BaseRef: "HEAD", Reviewer: config.Reviewer{Disabled: true}}
+
+	r, err := Run(context.Background(), dir, cfg, os.Environ())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []rules.Rule{{Endpoint: "GET /users", Path: "/*/last_seen", Action: "ignore"}}
+	if !slices.Equal(r.SuggestedRules, want) {
+		t.Fatalf("SuggestedRules = %+v, atteso %+v", r.SuggestedRules, want)
 	}
 }

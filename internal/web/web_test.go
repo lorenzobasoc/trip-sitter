@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/reviewer"
+	"trip-sitter/internal/rules"
 )
 
 func testRound(t *testing.T) (*review.Round, string) {
@@ -254,5 +256,46 @@ func TestCommentOnUnknownFinding(t *testing.T) {
 	body := `{"target":{"kind":"finding","ref":"f999"},"text":"?"}`
 	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/comments", body); rec.Code != http.StatusNotFound {
 		t.Fatalf("finding sconosciuta = %d, atteso 404", rec.Code)
+	}
+}
+
+func TestAcceptRuleAPI(t *testing.T) {
+	r, stateDir := testRound(t)
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/rules", `{"endpoint":"GET /users","path":"/*/last_seen"}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("rules = %d: %s", rec.Code, rec.Body.String())
+	}
+	got, err := rules.Load(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got, rules.Rule{Endpoint: "GET /users", Path: "/*/last_seen", Action: "ignore"}) {
+		t.Fatalf("regole salvate = %+v", got)
+	}
+}
+
+func TestAcceptRuleRejectsEmpty(t *testing.T) {
+	r, stateDir := testRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	for _, body := range []string{`{"endpoint":"","path":"/*/last_seen"}`, `{"endpoint":"GET /users","path":""}`} {
+		if rec := do(t, h, http.MethodPost, "/api/rules", body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d, atteso 400", body, rec.Code)
+		}
+	}
+}
+
+func TestAcceptRuleHidesSuggestion(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.SuggestedRules = []rules.Rule{{Endpoint: "GET /users", Path: "/*/last_seen", Action: "ignore"}}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if body := do(t, h, http.MethodGet, "/", "").Body.String(); !strings.Contains(body, "/*/last_seen") {
+		t.Fatalf("la regola proposta non compare in pagina")
+	}
+	if rec := do(t, h, http.MethodPost, "/api/rules", `{"endpoint":"GET /users","path":"/*/last_seen"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("rules = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	if strings.Contains(body, "/*/last_seen") || !strings.Contains(body, "Nessuna regola proposta.") {
+		t.Fatalf("dopo Accetta la regola è ancora in pagina")
 	}
 }
