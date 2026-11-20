@@ -1,4 +1,5 @@
 //go:build manual
+
 // Verifica a mano con claude vero (spende token): go test -tags manual -run TestManualRealClaude -v ./internal/reviewer/
 
 package reviewer_test
