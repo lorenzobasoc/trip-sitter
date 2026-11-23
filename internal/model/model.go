@@ -27,16 +27,18 @@ type Response struct {
 }
 
 type Change struct {
-	Key       string `json:"key"` // sha1(endpoint|kind|path normalizzato|head)
-	RequestID string `json:"request_id"`
-	Endpoint  string `json:"endpoint"` // "POST /checkout" (template OpenAPI)
-	Kind      string `json:"kind"`     // removed|added|changed|status|queries|calls|reordered|new-endpoint|removed-endpoint
-	Path      string `json:"path"`     // JSON pointer; "" per status/queries/calls
-	Base      string `json:"base"`     // valore JSON-encoded
-	Head      string `json:"head"`
-	Relevance string `json:"relevance"` // high|medium|low
-	New       bool   `json:"new"`       // non presente nel giro precedente
-	Approved  bool   `json:"approved"`
+	Key        string   `json:"key"` // sha1(endpoint|kind|path normalizzato|head)
+	RequestID  string   `json:"request_id"`
+	Endpoint   string   `json:"endpoint"` // "POST /checkout" (template OpenAPI)
+	Kind       string   `json:"kind"`     // removed|added|changed|status|queries|calls|reordered|new-endpoint|removed-endpoint
+	Path       string   `json:"path"`     // JSON pointer; "" per status/queries/calls
+	Base       string   `json:"base"`     // valore JSON-encoded
+	Head       string   `json:"head"`
+	Relevance  string   `json:"relevance"` // high|medium|low
+	New        bool     `json:"new"`       // non presente nel giro precedente
+	Approved   bool     `json:"approved"`
+	Intents    []string `json:"intents,omitempty"`    // ID degli intenti in ordine di dichiarazione, le cui righe la richiesta ha eseguito
+	Undeclared bool     `json:"undeclared,omitempty"` // la richiesta ha eseguito righe non dichiarate
 }
 
 // Approval è una change approvata; Path è normalizzato con diff.NormalizePath.

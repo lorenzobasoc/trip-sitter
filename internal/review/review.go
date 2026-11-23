@@ -78,7 +78,7 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 		return nil, err
 	}
 	if r.Area.BE {
-		if err := runBackend(ctx, projectDir, stateDir, cfg, env, r); err != nil {
+		if err := runBackend(ctx, projectDir, stateDir, cfg, env, hunks, r); err != nil {
 			return nil, err
 		}
 	}
@@ -136,7 +136,7 @@ func diffText(hunks []intent.Hunk) string {
 }
 
 // runBackend riempie r con richieste, risposte e cambiamenti del backend.
-func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Config, env []string, r *Round) error {
+func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Config, env []string, hunks []intent.Hunk, r *Round) error {
 	stored, err := rules.Load(stateDir)
 	if err != nil {
 		return err
@@ -156,6 +156,12 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	reqs = append(reqs, extra...)
 
 	logDir := filepath.Join(stateDir, "logs")
+	// Solo il lato head registra le righe eseguite: lo shim legge gli hunk da questo file.
+	linesPath := filepath.Join(logDir, "head-lines.json")
+	if err := writeJSON(linesPath, headLines(projectDir, hunks)); err != nil {
+		return err
+	}
+	headEnv := append(slices.Clone(env), "TRIP_SITTER_LINES="+linesPath)
 	base1, baseOpenAPI, err := sideRun(ctx, cfg, backend.Base, base, reqs, env, logDir)
 	if err != nil {
 		return err
@@ -164,9 +170,12 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	if err != nil {
 		return err
 	}
-	head, headOpenAPI, err := sideRun(ctx, cfg, backend.Head, projectDir, reqs, env, logDir)
+	head, headOpenAPI, err := sideRun(ctx, cfg, backend.Head, projectDir, reqs, headEnv, logDir)
 	if err != nil {
 		return err
+	}
+	for i := range head {
+		head[i].Lines = relLines(projectDir, head[i].Lines)
 	}
 	baseTpl, err := gen.Templates(baseOpenAPI)
 	if err != nil {
@@ -198,6 +207,7 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 
 	r.Requests, r.Base, r.Head = reqs, base1, head
 	r.Changes = append(EndpointChanges(baseTpl, headTpl), changes...)
+	Link(r)
 	return nil
 }
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"trip-sitter/internal/config"
+	"trip-sitter/internal/intent"
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/rules"
 	"trip-sitter/internal/testutil"
@@ -100,6 +101,10 @@ func TestRunSample(t *testing.T) {
 	}
 	cfg.Backend.Port = freePort(t)
 	cfg.Reviewer.Disabled = true // niente claude vero nei test
+	pricing := intent.Intent{ID: "sconto-15", Title: "Sconto 15%", Symbols: []string{"backend/app/pricing.py"}}
+	if err := intent.Declare(filepath.Join(dir, ".trip-sitter"), pricing); err != nil {
+		t.Fatal(err)
+	}
 
 	r, err := Run(context.Background(), dir, cfg, testutil.BackendEnv())
 	if err != nil {
@@ -108,10 +113,16 @@ func TestRunSample(t *testing.T) {
 	if r.N != 1 {
 		t.Fatalf("N = %d, voluto 1", r.N)
 	}
-	var total, coupons bool
+	var total, coupons, users bool
 	for _, c := range r.Changes {
 		if c.Endpoint == "POST /checkout" && c.Path == "/total" && c.Kind == "changed" && c.Relevance == "high" {
 			total = true
+			if !slices.Equal(c.Intents, []string{"sconto-15"}) || c.Undeclared {
+				t.Errorf("/total: Intents = %v, Undeclared = %v", c.Intents, c.Undeclared)
+			}
+		}
+		if c.Endpoint == "GET /users" && c.Undeclared && len(c.Intents) == 0 {
+			users = true
 		}
 		if c.Endpoint == "GET /coupons" && c.Kind == "new-endpoint" {
 			coupons = true
@@ -120,7 +131,7 @@ func TestRunSample(t *testing.T) {
 			t.Errorf("rumore sul path nuovo: %+v", c)
 		}
 	}
-	if !total || !coupons {
+	if !total || !coupons || !users {
 		t.Fatalf("changes = %+v", r.Changes)
 	}
 }
