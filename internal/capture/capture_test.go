@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -26,7 +27,7 @@ func TestShimCapturesCheckout(t *testing.T) {
 	}))
 	t.Cleanup(rates.Close)
 
-	c := checkoutCapture(t, rates.URL, "r001")
+	c := checkoutCapture(t, rates.URL, "r001", nil)
 	if len(c.Calls) != 1 {
 		t.Fatalf("calls = %+v, voluto 1", c.Calls)
 	}
@@ -48,7 +49,7 @@ func TestShimCapturesCheckout(t *testing.T) {
 // (pricing.py ignora l'errore), ma la chiamata deve restare registrata con status 0.
 func TestShimRecordsCallWithoutResponse(t *testing.T) {
 	ratesURL := "http://127.0.0.1:" + strconv.Itoa(freePort(t)) // porta appena chiusa
-	c := checkoutCapture(t, ratesURL, "r002")
+	c := checkoutCapture(t, ratesURL, "r002", nil)
 	if len(c.Calls) != 1 {
 		t.Fatalf("calls = %+v, voluto 1 con status 0", c.Calls)
 	}
@@ -57,9 +58,57 @@ func TestShimRecordsCallWithoutResponse(t *testing.T) {
 	}
 }
 
+// TestShimRecordsChangedLines: con TRIP_SITTER_LINES il shim registra le righe di pricing.py
+// eseguite dalla richiesta; seed.py non viene eseguito e non deve comparire.
+func TestShimRecordsChangedLines(t *testing.T) {
+	rates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"rate":1}`)
+	}))
+	t.Cleanup(rates.Close)
+
+	var pricing, seed string
+	var observed []int
+	c := checkoutCapture(t, rates.URL, "r003", func(backend string) []string {
+		pricing = filepath.Join(backend, "app", "pricing.py")
+		seed = filepath.Join(backend, "seed.py")
+		data, err := os.ReadFile(pricing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= strings.Count(string(data), "\n"); i++ {
+			observed = append(observed, i)
+		}
+		lines, err := json.Marshal(map[string][]int{pricing: observed, seed: observed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "lines.json")
+		if err := os.WriteFile(path, lines, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return []string{"TRIP_SITTER_LINES=" + path}
+	})
+	if len(c.Lines[pricing]) == 0 {
+		t.Fatalf("lines = %+v, voluto righe di pricing.py", c.Lines)
+	}
+	in := map[int]bool{}
+	for _, l := range observed {
+		in[l] = true
+	}
+	for _, l := range c.Lines[pricing] {
+		if !in[l] {
+			t.Fatalf("riga %d di pricing.py non osservata", l)
+		}
+	}
+	if _, ok := c.Lines[seed]; ok {
+		t.Fatalf("seed.py non eseguito ma presente in lines: %v", c.Lines[seed])
+	}
+}
+
 // checkoutCapture avvia il backend di base con RATES_URL=ratesURL, invia POST /checkout
 // con header x-trip-sitter-id=reqID e restituisce la capture di quella richiesta.
-func checkoutCapture(t *testing.T, ratesURL, reqID string) Capture {
+// extraEnv (se non nil) riceve la directory del backend e aggiunge variabili d'ambiente.
+func checkoutCapture(t *testing.T, ratesURL, reqID string, extraEnv func(backend string) []string) Capture {
 	t.Helper()
 	testutil.RequireDeps(t)
 	dir := testutil.NewSampleRepo(t)
@@ -95,6 +144,9 @@ func checkoutCapture(t *testing.T, ratesURL, reqID string) Capture {
 		"TRIP_SITTER_CAPTURE="+capFile,
 		"RATES_URL="+ratesURL,
 	)
+	if extraEnv != nil {
+		srv.Env = append(srv.Env, extraEnv(backend)...)
+	}
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -164,12 +216,16 @@ func TestMerge(t *testing.T) {
 		ID:      "r001",
 		Queries: []string{"SELECT 1"},
 		Calls:   []model.Call{{Method: "GET", URL: "http://x/rate", Status: 200}},
+		Lines:   map[string][]int{"/x/pricing.py": {7, 9}},
 	}}
 	Merge(resps, caps)
 	if !reflect.DeepEqual(resps[0].Queries, []string{"SELECT 1"}) || len(resps[0].Calls) != 1 {
 		t.Fatalf("r001 = %+v", resps[0])
 	}
-	if resps[1].Queries != nil || resps[1].Calls != nil {
+	if !reflect.DeepEqual(resps[0].Lines, map[string][]int{"/x/pricing.py": {7, 9}}) {
+		t.Fatalf("r001 lines = %+v", resps[0].Lines)
+	}
+	if resps[1].Queries != nil || resps[1].Calls != nil || resps[1].Lines != nil {
 		t.Fatalf("r002 = %+v, voluto invariato", resps[1])
 	}
 }

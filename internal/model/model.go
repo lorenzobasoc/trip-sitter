@@ -18,11 +18,12 @@ type Call struct {
 }
 
 type Response struct {
-	RequestID string   `json:"request_id"`
-	Status    int      `json:"status"`
-	Body      []byte   `json:"body"`
-	Queries   []string `json:"queries"` // testo SQL senza parametri
-	Calls     []Call   `json:"calls"`
+	RequestID string           `json:"request_id"`
+	Status    int              `json:"status"`
+	Body      []byte           `json:"body"`
+	Queries   []string         `json:"queries"` // testo SQL senza parametri
+	Calls     []Call           `json:"calls"`
+	Lines     map[string][]int `json:"lines,omitempty"`
 }
 
 type Change struct {

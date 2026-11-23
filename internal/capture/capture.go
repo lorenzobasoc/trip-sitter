@@ -16,9 +16,10 @@ var sitecustomize []byte
 
 // Capture è una riga di capture.jsonl: query e chiamate in uscita di una richiesta.
 type Capture struct {
-	ID      string       `json:"id"`
-	Queries []string     `json:"queries"`
-	Calls   []model.Call `json:"calls"`
+	ID      string           `json:"id"`
+	Queries []string         `json:"queries"`
+	Calls   []model.Call     `json:"calls"`
+	Lines   map[string][]int `json:"lines"` // righe eseguite dei file osservati, per percorso assoluto
 }
 
 // ShimDir scrive lo shim in una directory temporanea e la restituisce (da mettere in PYTHONPATH).
@@ -54,12 +55,13 @@ func Read(path string) (map[string]Capture, error) {
 	return caps, sc.Err()
 }
 
-// Merge riempie Queries e Calls di ogni risposta con la capture della stessa RequestID.
+// Merge riempie Queries, Calls e Lines di ogni risposta con la capture della stessa RequestID.
 func Merge(resps []model.Response, caps map[string]Capture) {
 	for i := range resps {
 		if c, ok := caps[resps[i].RequestID]; ok {
 			resps[i].Queries = c.Queries
 			resps[i].Calls = c.Calls
+			resps[i].Lines = c.Lines
 		}
 	}
 }

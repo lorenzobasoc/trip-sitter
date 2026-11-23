@@ -1,7 +1,7 @@
 """Shim di cattura di trip-sitter. Attivo solo se TRIP_SITTER_CAPTURE=<file>.
 
 Per ogni richiesta con header x-trip-sitter-id scrive una riga JSON
-{"id", "queries", "calls"} nel file. Ogni import fallito viene ignorato.
+{"id", "queries", "calls", "lines"} nel file. Ogni import fallito viene ignorato.
 Le chiamate in uscita sono registrate anche se falliscono senza risposta
 (connessione rifiutata, timeout, DNS): in quel caso status è 0 ("nessuna risposta"),
 e l'eccezione viene rilanciata invariata.
@@ -9,9 +9,11 @@ e l'eccezione viene rilanciata invariata.
 
 import json
 import os
+import sys
 from contextvars import ContextVar
 
 _PATH = os.environ.get("TRIP_SITTER_CAPTURE")
+_LINES = os.environ.get("TRIP_SITTER_LINES")  # file JSON {"<path assoluto>": [righe]}
 _cur = ContextVar("trip_sitter_cur", default=None)
 
 
@@ -35,15 +37,16 @@ class _Capture:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         rid = dict(scope["headers"]).get(b"x-trip-sitter-id", b"").decode()
-        cur = {"id": rid, "queries": [], "calls": []}
+        cur = {"id": rid, "queries": [], "calls": [], "lines": {}}
         token = _cur.set(cur)
         try:
             await self.app(scope, receive, send)
         finally:
             _cur.reset(token)
             if rid:
+                lines = {k: sorted(v) for k, v in cur["lines"].items()}
                 with open(_PATH, "a") as f:
-                    f.write(json.dumps({"id": rid, "queries": cur["queries"], "calls": cur["calls"]}) + "\n")
+                    f.write(json.dumps({"id": rid, "queries": cur["queries"], "calls": cur["calls"], "lines": lines}) + "\n")
 
 
 def _patch_httpx():
@@ -90,6 +93,36 @@ def _patch_requests():
     requests.Session.send = _send
 
 
+def _patch_lines():
+    if not _LINES or not hasattr(sys, "monitoring"):
+        return
+    with open(_LINES) as f:
+        watched = {os.path.realpath(k): (k, set(v)) for k, v in json.load(f).items()}
+    mon = sys.monitoring
+    # shortcut: LINE globale con DISABLE sui file non osservati; se pesa, set_local_events sui code object dei file cambiati
+    try:
+        mon.use_tool_id(mon.COVERAGE_ID, "trip-sitter")
+    except ValueError:  # tool già occupato (es. coverage): si salta
+        return
+    seen = {}  # co_filename -> voce di watched, o None
+
+    def _line(code, line):
+        try:
+            if code.co_filename not in seen:
+                seen[code.co_filename] = watched.get(os.path.realpath(code.co_filename))
+            hit = seen[code.co_filename]
+            if hit is None:
+                return mon.DISABLE
+            cur = _cur.get()
+            if cur is not None and line in hit[1]:
+                cur["lines"].setdefault(hit[0], set()).add(line)
+        except Exception:
+            pass  # un errore qui non deve rompere il codice dell'app
+
+    mon.register_callback(mon.COVERAGE_ID, mon.events.LINE, _line)
+    mon.set_events(mon.COVERAGE_ID, mon.events.LINE)
+
+
 if _PATH:
     try:
         from fastapi import FastAPI
@@ -110,7 +143,7 @@ if _PATH:
         event.listen(Engine, "before_cursor_execute", _on_sql)
     except Exception:
         pass
-    for _patch in (_patch_httpx, _patch_requests):
+    for _patch in (_patch_httpx, _patch_requests, _patch_lines):
         try:
             _patch()
         except Exception:
