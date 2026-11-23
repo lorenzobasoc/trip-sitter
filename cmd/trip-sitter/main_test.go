@@ -190,3 +190,17 @@ func TestReviewWithoutHookSavesRound(t *testing.T) {
 		t.Fatalf("giro salvato: %+v, %v", latest, err)
 	}
 }
+
+// Claude Code lancia gli hook nella sua cwd corrente (es. frontend/): la root è CLAUDE_PROJECT_DIR.
+func TestProjectDirPrefersClaudeProjectDir(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CLAUDE_PROJECT_DIR", root)
+	if got, err := projectDir(); err != nil || got != root {
+		t.Fatalf("projectDir() = %q, %v; voglio %q", got, err, root)
+	}
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	wd, _ := os.Getwd()
+	if got, err := projectDir(); err != nil || got != wd {
+		t.Fatalf("senza env: projectDir() = %q, %v; voglio %q", got, err, wd)
+	}
+}

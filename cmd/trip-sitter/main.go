@@ -99,18 +99,32 @@ func main() {
 			fmt.Fprintln(os.Stderr, "uso: trip-sitter hook post-tool-use")
 			os.Exit(2)
 		}
-		os.Exit(runHookPostToolUse(".", os.Stdin, os.Stderr))
+		dir, err := projectDir()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "trip-sitter hook post-tool-use:", err)
+			os.Exit(0)
+		}
+		os.Exit(runHookPostToolUse(dir, os.Stdin, os.Stderr))
 	default:
 		fmt.Fprintln(os.Stderr, "uso: trip-sitter init | review [--hook] | mcp | hook post-tool-use")
 		os.Exit(2)
 	}
 }
 
-// runReviewCmd esegue `review` (o `review --hook`) sulla directory corrente; Ctrl+C chiude le anteprime.
+// projectDir è la root del progetto: CLAUDE_PROJECT_DIR se Claude Code la passa
+// (gli hook partono nella cwd corrente dell'agente, es. frontend/), altrimenti la directory corrente.
+func projectDir() (string, error) {
+	if d := os.Getenv("CLAUDE_PROJECT_DIR"); d != "" {
+		return d, nil
+	}
+	return filepath.Abs(".")
+}
+
+// runReviewCmd esegue `review` (o `review --hook`) sulla root del progetto; Ctrl+C chiude le anteprime.
 func runReviewCmd(hook bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	dir, err := filepath.Abs(".")
+	dir, err := projectDir()
 	if err != nil {
 		return err
 	}
@@ -233,9 +247,9 @@ func runHookPostToolUse(projectDir string, stdin io.Reader, stderr io.Writer) in
 	return 0
 }
 
-// runMCP serve il server MCP su stdio, con lo stato della directory corrente.
+// runMCP serve il server MCP su stdio, con lo stato della root del progetto.
 func runMCP() error {
-	dir, err := filepath.Abs(".")
+	dir, err := projectDir()
 	if err != nil {
 		return err
 	}
