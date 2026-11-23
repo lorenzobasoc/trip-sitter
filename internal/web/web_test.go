@@ -174,7 +174,7 @@ func verdictRound() *review.Round {
 func TestVerdictNotReady(t *testing.T) {
 	r, stateDir := verdictRound(), t.TempDir()
 	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
-	for _, want := range []string{"Non pronto", "1 differenza alta non approvata"} {
+	for _, want := range []string{"Non pronto", "1 unapproved high difference"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("la pagina non contiene %q", want)
 		}

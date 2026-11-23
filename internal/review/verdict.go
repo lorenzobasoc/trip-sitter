@@ -3,20 +3,29 @@ package review
 import (
 	"fmt"
 
+	"trip-sitter/internal/intent"
 	"trip-sitter/internal/reviewer"
 )
 
 // Verdict dice se il giro è pronto per la PR. Non blocca lo Stop hook: è solo un'indicazione.
 type Verdict struct {
 	Level   string   `json:"level"`   // not_ready | check | ready
-	Reasons []string `json:"reasons"` // in italiano, una per clausola scattata, con il conteggio
+	Reasons []string `json:"reasons"` // in inglese, una per clausola scattata, con il conteggio
 }
 
-// ComputeVerdict applica le regole in ordine. Una segnalazione confermata è "aperta" se almeno una delle sue
+// Blockers: ciò che tiene il verdetto lontano da "ready". Le Key compaiono una volta sola, nell'ordine di r.Changes.
+type Blockers struct {
+	High, Medium []string // Key delle change non approvate
+	Findings     []string // ID delle segnalazioni confermate aperte
+	Undeclared   []intent.Hunk
+	Untested     []string
+}
+
+// Blocking elenca ciò che tiene il giro lontano da "ready". Una segnalazione confermata è "aperta" se almeno una delle sue
 // ConfirmedBy è una change di r non approvata.
-func ComputeVerdict(r *Round) Verdict {
+func Blocking(r *Round) Blockers {
 	approved := make(map[string]bool, len(r.Changes))
-	var high, medium int
+	var b Blockers
 	for _, c := range r.Changes {
 		_, seen := approved[c.Key]
 		approved[c.Key] = c.Approved
@@ -25,33 +34,39 @@ func ComputeVerdict(r *Round) Verdict {
 		}
 		switch c.Relevance {
 		case "high":
-			high++
+			b.High = append(b.High, c.Key)
 		case "medium":
-			medium++
+			b.Medium = append(b.Medium, c.Key)
 		}
 	}
-	open := 0
 	for _, f := range r.Findings {
 		if f.Status == "confirmed" && isOpen(f, approved) {
-			open++
+			b.Findings = append(b.Findings, f.ID)
 		}
 	}
+	b.Undeclared = r.Undeclared
+	b.Untested = r.Untested
+	return b
+}
 
+// ComputeVerdict applica le regole in ordine, sulle voci di Blocking.
+func ComputeVerdict(r *Round) Verdict {
+	b := Blocking(r)
 	var notReady, check []string
-	if high > 0 {
-		notReady = append(notReady, count(high, "differenza alta non approvata", "differenze alte non approvate"))
+	if len(b.High) > 0 {
+		notReady = append(notReady, count(len(b.High), "unapproved high difference", "unapproved high differences"))
 	}
-	if open > 0 {
-		notReady = append(notReady, count(open, "segnalazione confermata aperta", "segnalazioni confermate aperte"))
+	if len(b.Findings) > 0 {
+		notReady = append(notReady, count(len(b.Findings), "open confirmed finding", "open confirmed findings"))
 	}
-	if len(r.Undeclared) > 0 {
-		check = append(check, count(len(r.Undeclared), "modifica non dichiarata", "modifiche non dichiarate"))
+	if len(b.Undeclared) > 0 {
+		check = append(check, count(len(b.Undeclared), "undeclared change", "undeclared changes"))
 	}
-	if medium > 0 {
-		check = append(check, count(medium, "differenza media non approvata", "differenze medie non approvate"))
+	if len(b.Medium) > 0 {
+		check = append(check, count(len(b.Medium), "unapproved medium difference", "unapproved medium differences"))
 	}
-	if len(r.Untested) > 0 {
-		check = append(check, count(len(r.Untested), "endpoint non testato", "endpoint non testati"))
+	if len(b.Untested) > 0 {
+		check = append(check, count(len(b.Untested), "untested endpoint", "untested endpoints"))
 	}
 
 	v := Verdict{Level: "ready", Reasons: append(notReady, check...)}
