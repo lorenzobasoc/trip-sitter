@@ -93,10 +93,16 @@ pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap
 {{else}}<p>Nessun comando registrato.</p>
 {{end}}
 
+<h2>Commenti aperti</h2>
+{{range .Open}}
+<p>{{if eq .Target.Kind "change"}}<a href="#change-{{.Target.Ref}}"><code>{{index .Evidence "endpoint"}}</code></a>{{else}}<code>{{.Target.Kind}} {{.Target.Ref}}</code>{{end}}: {{.Text}}</p>
+{{else}}<p>Nessuno.</p>
+{{end}}
+
 <h2>Decisione</h2>
 <p>
 <button onclick="decide('approved')">Approva la revisione</button>
-<button onclick="decide('sent_back')">Rimanda all'agente ({{.Open}} commenti)</button>
+<button onclick="decide('sent_back')">Rimanda all'agente ({{len .Open}} commenti)</button>
 </p>
 
 <script>

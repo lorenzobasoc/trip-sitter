@@ -341,3 +341,16 @@ func TestSummaryCountsKeys(t *testing.T) {
 		t.Fatalf("il riepilogo non conta la Key una volta sola: atteso \"alta 1\"")
 	}
 }
+
+// Dopo "Correggi" la pagina si ricarica: il commento deve vedersi, non solo il contatore.
+func TestIndexListsOpenComments(t *testing.T) {
+	r, stateDir := testRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"change","ref":"k1"},"text":"Questa differenza non è voluta: correggila."}`)
+	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	for _, want := range []string{"Commenti aperti", "correggila", `href="#change-k1"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("la pagina non contiene %q", want)
+		}
+	}
+}

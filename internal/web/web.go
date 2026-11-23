@@ -123,7 +123,7 @@ type indexData struct {
 	Medium       int
 	Low          int
 	NewEndpoints int
-	Open         int
+	Open         []feedback.Comment
 	Commands     []commandView
 	Findings     []findingView
 }
@@ -168,7 +168,7 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 	}
 	v := review.ComputeVerdict(s.r)
 	st := verdictStyles[v.Level]
-	data := indexData{R: s.r, Open: len(open), Verdict: verdictView{Verdict: v, Label: st.Label, Class: st.Class}}
+	data := indexData{R: s.r, Open: open, Verdict: verdictView{Verdict: v, Label: st.Label, Class: st.Class}}
 	pos := map[string]int{} // Key → indice in data.Changes: la stessa Key compare in più richieste, una riga sola
 	for _, c := range s.r.Changes {
 		if i, ok := pos[c.Key]; ok {
