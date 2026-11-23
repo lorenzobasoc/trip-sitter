@@ -6,8 +6,11 @@ import (
 	"slices"
 	"strconv"
 
+	"trip-sitter/internal/diff"
 	"trip-sitter/internal/intent"
+	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
+	"trip-sitter/internal/rules"
 )
 
 // entry è una voce della guida: una differenza, una segnalazione, un hunk non dichiarato o un endpoint non testato.
@@ -18,6 +21,7 @@ type entry struct {
 	Blocking bool
 	Ref      string   // target del commento: Key della change | ID della finding | "file:start-end"
 	Also     []string // lettere degli altri intenti (solo change)
+	Via      string   // solo finding: Key della voce change che la conferma, se è in pagina
 	Change   *changeView
 	Finding  *findingView
 	Hunk     *intent.Hunk
@@ -32,6 +36,53 @@ type group struct {
 	Intent  *intent.Intent // nil per Undeclared / Not linked
 	Hunks   []intent.Hunk  // righe rivendicate dall'intento
 	Entries []entry
+	Rules   []ruleView // regole proposte agganciate al margine del gruppo
+}
+
+// ruleView è una regola proposta e la voce change a cui sta nel margine.
+type ruleView struct {
+	rules.Rule
+	Key string
+}
+
+// OpenCount: voci ancora aperte del gruppo, per la nav.
+func (g group) OpenCount() int {
+	n := 0
+	for _, e := range g.Entries {
+		if e.State == "open" {
+			n++
+		}
+	}
+	return n
+}
+
+// placeRules aggancia ogni regola al margine del gruppo della prima change (in ordine di round) con stesso endpoint e path;
+// restituisce quelle senza una change da cui agganciarsi.
+func placeRules(gs []group, changes []model.Change, rs []rules.Rule) []rules.Rule {
+	var rest []rules.Rule
+	for _, rule := range rs {
+		if !placeRule(gs, changes, rule) {
+			rest = append(rest, rule)
+		}
+	}
+	return rest
+}
+
+func placeRule(gs []group, changes []model.Change, rule rules.Rule) bool {
+	for _, c := range changes {
+		if c.Endpoint != rule.Endpoint || diff.NormalizePath(c.Path) != rule.Path {
+			continue
+		}
+		for i := range gs {
+			for _, e := range gs[i].Entries {
+				if e.Kind == "change" && e.Ref == c.Key {
+					gs[i].Rules = append(gs[i].Rules, ruleView{Rule: rule, Key: e.Key})
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // buildGroups mette ogni voce nel gruppo dell'intento che la rivendica; gli intenti restano anche se vuoti.
@@ -99,6 +150,28 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 	for i := range gs {
 		for j := range gs[i].Entries {
 			gs[i].Entries[j].Key = gs[i].Letter + strconv.Itoa(j+1)
+		}
+	}
+	byRef := map[string]string{} // Key della change → chiave della sua voce
+	for _, g := range gs {
+		for _, e := range g.Entries {
+			if e.Kind == "change" {
+				byRef[e.Ref] = e.Key
+			}
+		}
+	}
+	for i := range gs {
+		for j := range gs[i].Entries {
+			e := &gs[i].Entries[j]
+			if e.Kind != "finding" {
+				continue
+			}
+			for _, k := range e.Finding.ConfirmedBy {
+				if v, ok := byRef[k]; ok {
+					e.Via = v
+					break
+				}
+			}
 		}
 	}
 	// X e Y compaiono solo se hanno voci.

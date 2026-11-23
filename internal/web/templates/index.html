@@ -1,134 +1,176 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>trip-sitter: giro {{.R.N}}</title>
-<style>
-body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 1100px; }
-pre { background: #f4f4f4; padding: .5rem; overflow: auto; white-space: pre-wrap; }
-.badge { display: inline-block; padding: 0 .4rem; border-radius: 3px; background: #ddd; font-size: .85em; }
-.high { background: #f5b5b5; }
-.medium { background: #f8e0a0; }
-.low { background: #d8f0d8; }
-.approved { opacity: .6; }
-.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-.verdict { padding: .5rem .8rem; border-radius: 4px; }
-.verdict ul { margin: .3rem 0 0; }
-.verdict-not-ready { background: #f5c2c2; }
-.verdict-check { background: #f8e0a0; }
-.verdict-ready { background: #c8efc8; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
-<h1>Giro {{.R.N}}</h1>
-<div class="verdict {{.Verdict.Class}}">
-<strong>{{.Verdict.Label}}</strong>
-{{with .Verdict.Reasons}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<body data-round="{{.R.N}}">
+<header class="top">
+  <span class="brand">trip-sitter</span>
+  <span class="round sc">Round {{.R.N}}</span>
+  <nav class="tabs sc" aria-label="View">
+    <a href="/?view=intent"{{if eq .View "intent"}} aria-current="page"{{end}}>By intent</a>
+    <a href="/?view=blocking"{{if eq .View "blocking"}} aria-current="page"{{end}}>Blocking ({{.OpenCount}})</a>
+  </nav>
+  <span class="verdict sc {{.Verdict.Class}}"><span class="shape" aria-hidden="true"></span>{{.Verdict.Label}}</span>
+  {{with .Verdict.Reasons}}<span class="reasons" title="{{range $i, $r := .}}{{if $i}} · {{end}}{{$r}}{{end}}">{{range $i, $r := .}}{{if $i}} · {{end}}{{$r}}{{end}}</span>{{end}}
+  <span class="open-count sc">{{.OpenCount}} open</span>
+  <div class="dec">
+    <button type="button" class="btn" data-action="send-back"{{if not .Open}} disabled title="Add a comment first"{{end}}>Send back ({{len .Open}})</button>
+    <button type="button" class="btn primary" data-action="open-approve">Approve round…</button>
+  </div>
+</header>
+<div id="error" role="alert" hidden></div>
+
+<div class="page">
+<nav class="side" aria-label="Review">
+  {{if eq .View "intent"}}{{with .Groups}}
+  <span class="sc">Intents</span>
+  <ul>
+    {{range .}}<li><a href="#g-{{.Letter}}"><span class="k">{{.Letter}}</span><span class="title">{{.Title}}</span><span class="n">{{.OpenCount}}</span></a></li>{{end}}
+  </ul>
+  {{end}}{{end}}
+  <span class="sc side-sub">Evidence</span>
+  <ul>
+    <li><a href="#components"><span class="k">C</span><span class="title">Components</span><span class="n">{{len .R.Components}}</span></a></li>
+    <li><a href="#commands"><span class="k">X</span><span class="title">Commands</span><span class="n">{{len .Commands}}</span></a></li>
+    <li><a href="#findings"><span class="k">R</span><span class="title">Reviewer findings</span><span class="n">{{len .Findings}}</span></a></li>
+    <li><a href="#rules"><span class="k">Q</span><span class="title">Proposed rules</span><span class="n">{{len .R.SuggestedRules}}</span></a></li>
+    <li><a href="#comments"><span class="k">O</span><span class="title">Open comments</span><span class="n">{{len .Open}}</span></a></li>
+  </ul>
+</nav>
+
+<main class="main">
+{{if eq .View "intent"}}
+  {{range .Groups}}
+  <section class="group" id="g-{{.Letter}}">
+    <div class="block">
+      <h2>{{.Title}}</h2>
+      {{with .Note}}<p class="note-group">{{.}}</p>{{end}}
+      {{range .Hunks}}<details class="hunks"><summary>{{.File}}:{{.Start}}-{{.End}}</summary><pre>{{.Text}}</pre></details>{{end}}
+      {{range .Entries}}{{if ne .Kind "finding"}}{{template "entry" .}}{{end}}{{else}}<p class="empty">No differences.</p>{{end}}
+    </div>
+    <aside class="margin">
+      {{range .Entries}}{{if eq .Kind "finding"}}{{template "entry" .}}{{end}}{{end}}
+      {{range .Rules}}<div class="note"><span class="sc">Proposed rule · {{.Key}}</span>{{template "rule-text" .}}</div>{{end}}
+    </aside>
+  </section>
+  {{end}}
+{{else}}
+  <section class="group" id="blocking">
+    <div class="block">
+      <h2>Blocking</h2>
+      {{range .Blocking}}{{template "entry" .}}{{else}}<p class="empty">No differences.</p>{{end}}
+    </div>
+    <aside class="margin">
+      <section id="comments">
+        <h3 class="sc">Open comments</h3>
+        {{template "open" .}}
+      </section>
+      <section id="rules">
+        <h3 class="sc">Proposed rules</h3>
+        {{range .R.SuggestedRules}}<div class="note"><span class="sc">Proposed rule</span>{{template "rule-text" .}}</div>{{else}}<p class="empty">No proposed rules.</p>{{end}}
+      </section>
+    </aside>
+  </section>
+{{end}}
+
+<div class="evidence">
+  <section id="components">
+    <h3>Components</h3>
+    <ul>{{range .R.Components}}<li><a href="/fe/{{.}}"><code>{{.}}</code></a></li>{{else}}<li class="empty">No components changed.</li>{{end}}</ul>
+  </section>
+  <section id="commands">
+    <h3>Commands run by the agent</h3>
+    {{range .Commands}}<details class="cmd"><summary><code>{{.Command}}</code> <span class="slate">{{.Time}} · {{.Esito}}</span></summary>
+      <div class="out">
+        {{with .Stdout}}<div><span class="sc">stdout</span><pre>{{.}}</pre></div>{{end}}
+        {{with .Stderr}}<div><span class="sc">stderr</span><pre>{{.}}</pre></div>{{end}}
+      </div>
+    </details>{{else}}<p class="empty">No commands recorded.</p>{{end}}
+  </section>
+  <section id="findings">
+    <h3>Reviewer findings</h3>
+    {{with .R.ReviewerError}}<p class="empty">Reviewer unavailable: {{.}}</p>{{else}}
+    <ul>{{range .Findings}}<li><code>{{.File}}:{{.Line}}</code> · {{.SeverityLabel}} · {{.StatusLabel}}<p>{{.Text}}</p></li>{{else}}<li class="empty">No findings.</li>{{end}}</ul>
+    {{end}}
+  </section>
+  {{if eq .View "intent"}}
+  {{if or .Unmatched (not .R.SuggestedRules)}}
+  <section id="rules">
+    <h3>Proposed rules</h3>
+    {{range .Unmatched}}<div class="note">{{template "rule-text" .}}</div>{{else}}<p class="empty">No proposed rules.</p>{{end}}
+  </section>
+  {{end}}
+  <section id="comments">
+    <h3>Open comments</h3>
+    {{template "open" .}}
+  </section>
+  {{end}}
 </div>
-<p>Intenti: {{len .R.Intents}} · Differenze: alta {{.High}}, media {{.Medium}}, bassa {{.Low}} · Endpoint nuovi: {{.NewEndpoints}} · Modifiche non dichiarate: {{len .R.Undeclared}} · Segnalazioni del revisore: {{len .Findings}}</p>
-
-<h2>Intenti</h2>
-{{range .R.Intents}}
-<h3>{{.Title}} <code>{{.ID}}</code></h3>
-<p>{{.Rationale}}</p>
-{{range index $.R.ByIntent .ID}}<p><code>{{.File}}:{{.Start}}-{{.End}}</code></p><pre>{{.Text}}</pre>{{end}}
-{{else}}<p>Nessun intento dichiarato.</p>
-{{end}}
-
-<h2>Modifiche non dichiarate</h2>
-{{range .R.Undeclared}}
-<p><code>{{.File}}:{{.Start}}-{{.End}}</code>
-<button data-kind="undeclared" data-ref="{{.File}}:{{.Start}}-{{.End}}" onclick="commentOn(this)">Commenta</button></p>
-<pre>{{.Text}}</pre>
-{{else}}<p>Nessuna.</p>
-{{end}}
-
-<h2>Differenze backend</h2>
-{{range .Changes}}
-<div id="change-{{.Key}}" class="{{if .Approved}}approved{{end}}">
-<p><span class="badge {{.RelevanceClass}}">{{.RelevanceLabel}}</span> <code>{{.Endpoint}}</code> {{.KindLabel}}{{if .Path}} <code>{{.Path}}</code>{{end}}
-{{if gt .Count 1}}<span class="badge">in {{.Count}} richieste</span>{{end}}{{if .New}}<span class="badge">nuova</span>{{end}}{{if .Approved}}<span class="badge">approvata</span>{{end}}{{if .Missed}} <span class="badge">non citata dal revisore</span>{{end}}</p>
-<div class="cols">
-<div><strong>Base</strong><pre>{{.Base}}</pre></div>
-<div><strong>Head</strong><pre>{{.Head}}</pre></div>
+</main>
 </div>
-<p>
-{{if not .Approved}}<button data-key="{{.Key}}" onclick="approve(this)">Approva</button>{{end}}
-<button data-kind="change" data-ref="{{.Key}}" onclick="correct(this)">Correggi</button>
-<button data-kind="change" data-ref="{{.Key}}" onclick="commentOn(this)">Commenta</button>
-</p>
-</div>
-{{else}}<p>Nessuna differenza di backend.</p>
-{{end}}
 
-<h2>Regole proposte</h2>
-{{range .R.SuggestedRules}}
-<p>Ignora <code>{{.Path}}</code> in <code>{{.Endpoint}}</code>
-<button data-endpoint="{{.Endpoint}}" data-path="{{.Path}}" onclick="acceptRule(this)">Accetta</button></p>
-{{else}}<p>Nessuna regola proposta.</p>
-{{end}}
+<dialog id="approve-dialog" aria-labelledby="approve-title">
+  <h2 id="approve-title">Approve round {{.R.N}}?</h2>
+  {{if .OpenCount}}<p>{{.OpenCount}} entries are still open and {{len .Open}} comments will not be sent.</p>{{else}}<p>Everything is approved.</p>{{end}}
+  <form method="dialog" class="dlg-actions">
+    <button value="cancel" class="btn">Cancel</button>
+    <button type="button" class="btn primary" data-action="approve-round">Approve round</button>
+  </form>
+</dialog>
 
-<h2>Segnalazioni del revisore</h2>
-{{with .R.ReviewerError}}<p>revisore non disponibile: {{.}}</p>
-{{else}}{{range .Findings}}
-<div>
-<p><span class="badge {{.Severity}}">{{.SeverityLabel}}</span> <code>{{.File}}:{{.Line}}</code> · {{.StatusLabel}}</p>
-<p>{{.Text}}</p>
-<p>{{range .ConfirmedBy}}<a href="#change-{{.}}"><code>{{.}}</code></a> {{end}}
-<button data-kind="finding" data-ref="{{.ID}}" onclick="commentOn(this)">Commenta</button></p>
-</div>
-{{else}}<p>Nessuna segnalazione.</p>
-{{end}}{{end}}
-
-<h2>Componenti</h2>
-{{range .R.Components}}<p><a href="/fe/{{.}}">{{.}}</a></p>
-{{else}}<p>Nessun componente cambiato.</p>
-{{end}}
-
-<h2>Comandi eseguiti dall'agente</h2>
-{{range .Commands}}
-<p><code>{{.Command}}</code> · {{.Time}} · {{.Esito}}</p>
-<strong>stdout</strong><pre>{{.Stdout}}</pre>
-<strong>stderr</strong><pre>{{.Stderr}}</pre>
-{{else}}<p>Nessun comando registrato.</p>
-{{end}}
-
-<h2>Commenti aperti</h2>
-{{range .Open}}
-<p>{{if eq .Target.Kind "change"}}<a href="#change-{{.Target.Ref}}"><code>{{index .Evidence "endpoint"}}</code></a>{{else}}<code>{{.Target.Kind}} {{.Target.Ref}}</code>{{end}}: {{.Text}}</p>
-{{else}}<p>Nessuno.</p>
-{{end}}
-
-<h2>Decisione</h2>
-<p>
-<button onclick="decide('approved')">Approva la revisione</button>
-<button onclick="decide('sent_back')">Rimanda all'agente ({{len .Open}} commenti)</button>
-</p>
-
-<script>
-function send(url, body) {
-  return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
-    .then(res => {
-      if (!res.ok) { return res.text().then(t => { alert('Errore ' + res.status + ': ' + t); return null; }); }
-      return res;
-    });
-}
-function reloadOn(p) { return p.then(res => { if (res) location.reload(); }); }
-function approve(btn) { reloadOn(send('/api/approve', {key: btn.dataset.key})); }
-function acceptRule(btn) { reloadOn(send('/api/rules', {endpoint: btn.dataset.endpoint, path: btn.dataset.path})); }
-function commentOn(btn) {
-  const text = prompt('Commento:');
-  if (!text) return;
-  reloadOn(send('/api/comments', {target: {kind: btn.dataset.kind, ref: btn.dataset.ref}, text: text}));
-}
-function correct(btn) {
-  reloadOn(send('/api/comments', {target: {kind: btn.dataset.kind, ref: btn.dataset.ref}, text: 'Questa differenza non è voluta: correggila.'}));
-}
-function decide(d) {
-  send('/api/decision', {decision: d}).then(res => {
-    if (res) document.body.innerHTML = '<p>Decisione registrata. Puoi chiudere questa pagina.</p>';
-  });
-}
-</script>
+<script src="/static/review.js" defer></script>
 </body>
 </html>
+
+{{define "entry"}}{{if eq .Kind "change"}}
+<article class="entry change" id="e-{{.Key}}" tabindex="-1" data-kind="change" data-ref="{{.Ref}}" data-state="{{.State}}" data-blocking="{{.Blocking}}">
+  <div class="base">
+    <div class="lab"><span class="sc">Base</span><code>{{.Change.Endpoint}}</code>{{with .Change.Path}}<code>{{.}}</code>{{end}}</div>
+    {{if .Change.Base}}<pre>{{.Change.Base}}</pre>{{else}}<span class="absent">(absent)</span>{{end}}
+  </div>
+  <div class="rail"><span class="key">{{.Key}}</span><span class="det" aria-hidden="true"></span></div>
+  <div class="head">
+    <div class="lab">
+      <span class="sc">Head</span><span class="sc">{{.Change.KindLabel}}</span>
+      <span class="badge {{.Change.RelevanceClass}}">{{.Change.RelevanceLabel}}</span>
+      {{if .Change.New}}<span class="badge">new</span>{{end}}
+      {{if gt .Change.Count 1}}<span class="badge">in {{.Change.Count}} requests</span>{{end}}
+      {{if eq .State "approved"}}<span class="badge">approved</span>{{end}}
+      {{if .Change.Missed}}<span class="badge">not cited by the reviewer</span>{{end}}
+      {{with .Also}}<span class="badge">also {{range $i, $l := .}}{{if $i}}, {{end}}{{$l}}{{end}}</span>{{end}}
+    </div>
+    {{if .Change.Head}}<pre>{{.Change.Head}}</pre>{{else}}<span class="absent">(absent)</span>{{end}}
+  </div>
+  <div class="acts">
+    {{if ne .State "approved"}}<button type="button" data-action="approve">Approve</button><button type="button" data-action="fix">Ask to fix</button>{{end}}
+    {{template "comment"}}
+  </div>
+</article>
+{{else if eq .Kind "finding"}}
+<article class="entry finding" id="e-{{.Key}}" tabindex="-1" data-kind="finding" data-ref="{{.Ref}}" data-state="{{.State}}" data-blocking="{{.Blocking}}">
+  <div class="lab"><span class="det" aria-hidden="true"></span><span class="sc">{{if eq .State "unverified"}}Reviewer · unverified{{else}}Reviewer · confirmed{{with .Via}} · {{.}}{{end}}{{end}}</span></div>
+  <p>{{.Finding.Text}}</p>
+  <p class="src"><code>{{.Finding.File}}:{{.Finding.Line}}</code> · {{.Finding.SeverityLabel}}</p>
+  <div class="acts">{{template "comment"}}</div>
+</article>
+{{else if eq .Kind "undeclared"}}
+<article class="entry single" id="e-{{.Key}}" tabindex="-1" data-kind="undeclared" data-ref="{{.Ref}}" data-state="{{.State}}" data-blocking="{{.Blocking}}">
+  <div class="lab"><span class="key">{{.Key}}</span><span class="det" aria-hidden="true"></span><code>{{.Hunk.File}}:{{.Hunk.Start}}-{{.Hunk.End}}</code></div>
+  <pre>{{.Hunk.Text}}</pre>
+  <div class="acts">{{template "comment"}}</div>
+</article>
+{{else}}
+<article class="entry single" id="e-{{.Key}}" tabindex="-1" data-kind="untested" data-ref="" data-state="{{.State}}" data-blocking="{{.Blocking}}">
+  <div class="lab"><span class="key">{{.Key}}</span><span class="det" aria-hidden="true"></span><code>{{.Endpoint}}</code><span class="sc">untested endpoint</span></div>
+</article>
+{{end}}{{end}}
+
+{{define "comment"}}<details class="comment"><summary>Comment</summary><form data-action="comment"><textarea name="text" required placeholder="What should change?"></textarea><div><button type="submit">Save comment</button><button type="button" data-action="cancel">Cancel</button></div></form></details>{{end}}
+
+{{define "rule-text"}}<p>Ignore <code>{{.Path}}</code> in <code>{{.Endpoint}}</code></p><div class="acts"><button type="button" data-action="rule" data-endpoint="{{.Endpoint}}" data-path="{{.Path}}">Accept rule</button></div>{{end}}
+
+{{define "open"}}{{range .Open}}<div class="note-open">{{if eq .Target.Kind "change"}}<code>{{index .Evidence "endpoint"}}</code>{{else}}<code>{{.Target.Kind}} {{.Target.Ref}}</code>{{end}}: {{.Text}}</div>{{else}}<p class="empty">No open comments.</p>{{end}}{{end}}

@@ -40,6 +40,9 @@ type Previews map[string][2]string
 //go:embed templates/index.html templates/fe.html
 var templatesFS embed.FS
 
+//go:embed static
+var staticFS embed.FS
+
 var (
 	indexTmpl = template.Must(template.ParseFS(templatesFS, "templates/index.html"))
 	feTmpl    = template.Must(template.ParseFS(templatesFS, "templates/fe.html"))
@@ -48,27 +51,27 @@ var (
 var errUnknownTarget = errors.New("target sconosciuto")
 
 var kindLabels = map[string]string{
-	"removed":          "campo rimosso",
-	"added":            "campo aggiunto",
-	"changed":          "valore cambiato",
-	"status":           "status cambiato",
-	"queries":          "query cambiate",
-	"calls":            "chiamate in uscita cambiate",
-	"reordered":        "stessi elementi in ordine diverso",
-	"new-endpoint":     "endpoint nuovo",
-	"removed-endpoint": "endpoint rimosso",
+	"removed":          "field removed",
+	"added":            "field added",
+	"changed":          "value changed",
+	"status":           "status changed",
+	"queries":          "queries changed",
+	"calls":            "outbound calls changed",
+	"reordered":        "same items, different order",
+	"new-endpoint":     "new endpoint",
+	"removed-endpoint": "endpoint removed",
 }
 
-var relevanceLabels = map[string]string{"high": "alta", "medium": "media", "low": "bassa"}
+var relevanceLabels = map[string]string{"high": "High", "medium": "Medium", "low": "Low"}
 
-var statusLabels = map[string]string{"confirmed": "confermata", "unverified": "non verificata"}
+var statusLabels = map[string]string{"confirmed": "confirmed", "unverified": "unverified"}
 
 type verdictStyle struct{ Label, Class string }
 
 var verdictStyles = map[string]verdictStyle{
-	"not_ready": {"Non pronto", "verdict-not-ready"},
-	"check":     {"Da guardare", "verdict-check"},
-	"ready":     {"Pronto per la PR", "verdict-ready"},
+	"not_ready": {"Not ready", "verdict-not-ready"},
+	"check":     {"Check", "verdict-check"},
+	"ready":     {"Ready for PR", "verdict-ready"},
 }
 
 type server struct {
@@ -86,6 +89,7 @@ func Handler(stateDir string, r *review.Round, pv Previews, decided chan<- strin
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /fe/{component}", s.fe)
+	mux.Handle("GET /static/", http.FileServerFS(staticFS))
 	mux.HandleFunc("POST /api/approve", s.approve)
 	mux.HandleFunc("POST /api/comments", s.comment)
 	mux.HandleFunc("POST /api/rules", s.acceptRule)
@@ -116,16 +120,17 @@ func Serve(ctx context.Context, stateDir string, r *review.Round, pv Previews) (
 }
 
 type indexData struct {
-	R            *review.Round
-	Verdict      verdictView
-	Changes      []changeView
-	High         int
-	Medium       int
-	Low          int
-	NewEndpoints int
-	Open         []feedback.Comment
-	Commands     []commandView
-	Findings     []findingView
+	R         *review.Round
+	Title     string
+	View      string // "intent" | "blocking"
+	Verdict   verdictView
+	Groups    []group
+	Blocking  []entry
+	OpenCount int
+	Unmatched []rules.Rule // regole senza una change da cui agganciarsi: in fondo alla pagina
+	Open      []feedback.Comment
+	Commands  []commandView
+	Findings  []findingView
 }
 
 type verdictView struct {
@@ -168,11 +173,15 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 	}
 	v := review.ComputeVerdict(s.r)
 	st := verdictStyles[v.Level]
-	data := indexData{R: s.r, Open: open, Verdict: verdictView{Verdict: v, Label: st.Label, Class: st.Class}}
-	pos := map[string]int{} // Key → indice in data.Changes: la stessa Key compare in più richieste, una riga sola
+	data := indexData{R: s.r, Title: fmt.Sprintf("trip-sitter · round %d", s.r.N), View: "intent", Open: open, Verdict: verdictView{Verdict: v, Label: st.Label, Class: st.Class}}
+	if req.URL.Query().Get("view") == "blocking" {
+		data.View = "blocking"
+	}
+	var changes []changeView
+	pos := map[string]int{} // Key → indice in changes: la stessa Key compare in più richieste, una riga sola
 	for _, c := range s.r.Changes {
 		if i, ok := pos[c.Key]; ok {
-			cv := &data.Changes[i]
+			cv := &changes[i]
 			cv.Count++
 			cv.Undeclared = cv.Undeclared || c.Undeclared
 			for _, id := range c.Intents {
@@ -182,21 +191,8 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 			}
 			continue
 		}
-		pos[c.Key] = len(data.Changes)
-		data.Changes = append(data.Changes, changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance, Missed: slices.Contains(s.r.Missed, c.Key), Count: 1})
-	}
-	for _, cv := range data.Changes {
-		switch cv.Relevance {
-		case "high":
-			data.High++
-		case "medium":
-			data.Medium++
-		default:
-			data.Low++
-		}
-		if cv.Kind == "new-endpoint" {
-			data.NewEndpoints++
-		}
+		pos[c.Key] = len(changes)
+		changes = append(changes, changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance, Missed: slices.Contains(s.r.Missed, c.Key), Count: 1})
 	}
 	for _, c := range s.r.Commands {
 		data.Commands = append(data.Commands, commandOf(c))
@@ -204,11 +200,15 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 	for _, f := range s.r.Findings {
 		data.Findings = append(data.Findings, findingView{Finding: f, SeverityLabel: relevanceLabels[f.Severity], StatusLabel: statusLabels[f.Status]})
 	}
+	data.Groups = buildGroups(s.r, changes, data.Findings, review.Blocking(s.r))
+	data.Blocking = blockingEntries(data.Groups)
+	data.OpenCount = len(data.Blocking)
+	data.Unmatched = placeRules(data.Groups, s.r.Changes, s.r.SuggestedRules)
 	s.render(w, indexTmpl, data)
 }
 
 func commandOf(c evidence.Command) commandView {
-	esito := "esito non riportato"
+	esito := "exit code not reported"
 	if c.ExitCode != nil {
 		esito = "exit " + strconv.Itoa(*c.ExitCode)
 	}

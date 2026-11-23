@@ -8,6 +8,7 @@ import (
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/reviewer"
+	"trip-sitter/internal/rules"
 )
 
 // groupsOf costruisce le viste come index (una changeView e una findingView per voce) e le raggruppa.
@@ -152,5 +153,35 @@ func TestBlockingOrder(t *testing.T) {
 	got := keysOf(blockingEntries(groupsOf(r)))
 	if want := []string{"A2", "A3", "X1", "A1", "Y1"}; !slices.Equal(got, want) {
 		t.Fatalf("ordine bloccanti = %v, atteso %v", got, want)
+	}
+}
+
+func TestPlaceRulesByFirstChange(t *testing.T) {
+	r := &review.Round{
+		Intents: []intent.Intent{{ID: "a"}, {ID: "b"}},
+		Changes: []model.Change{
+			{Key: "k1", Endpoint: "GET /users", Path: "/0/last_seen", Relevance: "low", Intents: []string{"b"}},
+			{Key: "k2", Endpoint: "GET /users", Path: "/1/last_seen", Relevance: "low", Intents: []string{"a"}},
+		},
+	}
+	gs := groupsOf(r)
+	rest := placeRules(gs, r.Changes, []rules.Rule{{Endpoint: "GET /users", Path: "/*/last_seen"}, {Endpoint: "GET /x", Path: "/y"}})
+	a, b := groupAt(gs, "A"), groupAt(gs, "B")
+	if len(b.Rules) != 1 || b.Rules[0].Key != "B1" || len(a.Rules) != 0 {
+		t.Fatalf("regola agganciata a %+v, atteso al margine di B1", gs)
+	}
+	if len(rest) != 1 || rest[0].Endpoint != "GET /x" {
+		t.Fatalf("regole senza change = %+v, atteso solo GET /x", rest)
+	}
+}
+
+func TestFindingViaConfirmingChange(t *testing.T) {
+	r := &review.Round{
+		Changes:  []model.Change{{Key: "k1", Relevance: "low"}},
+		Findings: []reviewer.Finding{{ID: "f1", File: "x.py", Line: 1, Status: "confirmed", ConfirmedBy: []string{"gone", "k1"}}},
+	}
+	f := groupAt(groupsOf(r), "Y").Entries[1]
+	if f.Kind != "finding" || f.Via != "Y1" {
+		t.Fatalf("finding = %+v, atteso Via Y1", f)
 	}
 }
