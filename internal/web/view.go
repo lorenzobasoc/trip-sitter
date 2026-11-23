@@ -63,6 +63,8 @@ func valueLines(kind, v string) string {
 			}
 			return strings.Join(lines, "\n")
 		}
+		// calls può anche essere una lista di stringhe: stessa resa di queries.
+		fallthrough
 	case "queries":
 		var qs []string
 		if json.Unmarshal([]byte(v), &qs) == nil && len(qs) > 0 {

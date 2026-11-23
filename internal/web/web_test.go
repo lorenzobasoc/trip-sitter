@@ -456,6 +456,16 @@ func TestIndexCallsOnePerLine(t *testing.T) {
 	}
 }
 
+func TestIndexCallsStringArray(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Changes = []model.Change{{Key: "k1", Endpoint: "GET /pay", Kind: "calls", Relevance: "high",
+		Head: `["GET http://127.0.0.1:18999/rate","GET http://127.0.0.1:18999/rate"]`}}
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	if !strings.Contains(body, "GET http://127.0.0.1:18999/rate\nGET http://127.0.0.1:18999/rate") {
+		t.Fatalf("le chiamate come stringhe non sono una per riga")
+	}
+}
+
 func TestStaticStyle(t *testing.T) {
 	r, stateDir := testRound(t)
 	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/static/style.css", "")

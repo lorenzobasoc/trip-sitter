@@ -119,10 +119,13 @@ function paintPins(): void {
     const el = lookup(pin.selector);
     if (!el) continue;
     const r = el.getBoundingClientRect();
+    // Pin de 18px centrato sull'angolo in alto a sinistra: il testo dell'elemento resta leggibile; clamp per restare nell'iframe.
+    const left = Math.max(0, r.left + window.scrollX - 9);
+    const top = Math.max(0, r.top + window.scrollY - 9);
     const node = document.createElement('div');
     node.setAttribute('data-ts-overlay', '');
     node.textContent = String(pin.n);
-    node.style.cssText = `position:absolute;left:${r.left + window.scrollX}px;top:${r.top + window.scrollY}px;width:18px;height:18px;background:#c23a2a;color:#fff;font:11px system-ui;line-height:18px;text-align:center;pointer-events:none;z-index:2147483647;`;
+    node.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:18px;height:18px;background:#c23a2a;color:#fff;font:11px system-ui;line-height:18px;text-align:center;pointer-events:none;z-index:2147483647;`;
     document.documentElement.appendChild(node);
     pinEls.push(node);
   }

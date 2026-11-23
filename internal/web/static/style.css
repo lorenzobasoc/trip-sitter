@@ -249,7 +249,7 @@ details.hunks pre {
 .entry.finding .lab { display: block; margin-bottom: 4px; }
 .entry.finding .det { margin-right: 8px; }
 .entry.finding p { margin-bottom: 6px; }
-.entry.finding .src { color: var(--slate); font-family: var(--mono); font-size: 12px; margin-bottom: 8px; }
+.src { color: var(--slate); font-family: var(--mono); font-size: 12px; margin-bottom: 8px; }
 .entry.finding .acts { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .entry.finding[data-state="approved"] .det { background: var(--rubric); }
 .margin .entry.finding { margin-bottom: 0; }
@@ -298,7 +298,6 @@ details.comment form > div { display: flex; gap: 10px; }
 .evidence h3 { font-size: 16px; font-weight: 600; margin-bottom: 10px; }
 .evidence ul { list-style: none; margin: 0; padding: 0; }
 .evidence li { padding: 4px 0; font-size: 14px; }
-.evidence li p { display: inline; }
 .evidence li + li { border-top: 1px solid var(--ash); }
 details.cmd { padding: 8px 0; border-top: 1px solid var(--ash); }
 details.cmd:last-child { border-bottom: 1px solid var(--ash); }

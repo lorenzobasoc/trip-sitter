@@ -96,7 +96,7 @@
   <section id="findings">
     <h3>Reviewer findings</h3>
     {{with .R.ReviewerError}}<p class="empty">Reviewer unavailable: {{.}}</p>{{else}}
-    <ul>{{range .Findings}}<li><code>{{.File}}:{{.Line}}</code> · {{.SeverityLabel}} · {{.StatusLabel}}<p>{{.Text}}</p></li>{{else}}<li class="empty">No findings.</li>{{end}}</ul>
+    <ul>{{range .Findings}}<li><p class="src"><code>{{.File}}:{{.Line}}</code> · {{.SeverityLabel}} · {{.StatusLabel}}</p><p>{{.Text}}</p></li>{{else}}<li class="empty">No findings.</li>{{end}}</ul>
     {{end}}
   </section>
   {{if eq .View "intent"}}
