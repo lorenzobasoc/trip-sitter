@@ -126,6 +126,10 @@ func TestRunSample(t *testing.T) {
 		}
 		if c.Endpoint == "GET /coupons" && c.Kind == "new-endpoint" {
 			coupons = true
+			// coupons.py è un file nuovo non dichiarato: la richiesta esegue righe non dichiarate.
+			if c.RequestID == "" || !c.Undeclared || len(c.Intents) != 0 {
+				t.Errorf("/coupons: RequestID = %q, Intents = %v, Undeclared = %v", c.RequestID, c.Intents, c.Undeclared)
+			}
 		}
 		if strings.HasSuffix(c.Endpoint, " /coupons") && c.Kind != "new-endpoint" {
 			t.Errorf("rumore sul path nuovo: %+v", c)

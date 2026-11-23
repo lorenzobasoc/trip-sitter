@@ -207,6 +207,19 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 
 	r.Requests, r.Base, r.Head = reqs, base1, head
 	r.Changes = append(EndpointChanges(baseTpl, headTpl), changes...)
+	// I new-endpoint non passano dal confronto: si collegano alla prima richiesta del loro endpoint.
+	for i := range r.Changes {
+		c := &r.Changes[i]
+		if c.Kind != "new-endpoint" {
+			continue
+		}
+		for _, q := range reqs {
+			if endpoints[q.ID] == c.Endpoint {
+				c.RequestID = q.ID
+				break
+			}
+		}
+	}
 	Link(r)
 	return nil
 }
