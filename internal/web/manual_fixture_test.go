@@ -22,9 +22,36 @@ import (
 	"trip-sitter/internal/rules"
 )
 
+// Pagine del componente Cart: base senza sconto, head con la riga "Loyalty −10%" in più.
+const (
+	cartBase = `<!doctype html><meta charset="utf-8"><title>Cart</title>
+<h1>Cart</h1>
+<ul><li>Espresso <span>€ 60.00</span></li><li>Croissant <span>€ 40.00</span></li></ul>
+<p>Total <strong>€ 100.00</strong></p>
+<button class="pay">Pay</button>
+`
+	cartHead = `<!doctype html><meta charset="utf-8"><title>Cart</title>
+<h1>Cart</h1>
+<ul><li>Espresso <span>€ 60.00</span></li><li>Croissant <span>€ 40.00</span></li></ul>
+<p>Loyalty −10%</p>
+<p>Total <strong>€ 90.00</strong></p>
+<button class="pay">Pay</button>
+`
+)
+
 // TestManualServeFixture serve la review con dati realistici su 127.0.0.1:18100 finché non si fa Ctrl-C.
+// Le anteprime del componente Cart sono su 127.0.0.1:18101.
 // Esecuzione: go test -tags manual -run TestManualServeFixture -timeout 0 ./internal/web/
 func TestManualServeFixture(t *testing.T) {
+	pages := http.NewServeMux()
+	pages.HandleFunc("GET /base", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, cartBase) })
+	pages.HandleFunc("GET /head", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, cartHead) })
+	pln, err := net.Listen("tcp", "127.0.0.1:18101")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = http.Serve(pln, pages) }()
+
 	stateDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(stateDir, "fixtures", "Cart"), 0o755); err != nil {
 		t.Fatal(err)
@@ -81,6 +108,7 @@ func TestManualServeFixture(t *testing.T) {
 			{File: "frontend/src/components/Cart.tsx", Start: 12, End: 14, Text: `+  const [coupon, setCoupon] = useState("")`},
 		},
 		Components: []string{"Cart"},
+		Untested:   []string{"DELETE /cart/{id}"},
 		Commands: []evidence.Command{
 			{Time: now, Command: "cd backend && pytest -q", ExitCode: &ok, Stdout: "...\n3 passed in 0.42s\n"},
 			{Time: now, Command: "python seed.py --rows 200", ExitCode: &ok, Stdout: seed.String()},
@@ -105,6 +133,6 @@ func TestManualServeFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("Review di prova su " + URL + " (Ctrl-C per fermare)")
-	srv := &http.Server{Handler: Handler(stateDir, r, Previews{"Cart": {"about:blank", "about:blank"}}, make(chan string, 1)), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: Handler(stateDir, r, Previews{"Cart": {"http://127.0.0.1:18101/base?x=1", "http://127.0.0.1:18101/head?x=1"}}, make(chan string, 1)), ReadHeaderTimeout: 10 * time.Second}
 	t.Fatal(srv.Serve(ln))
 }
