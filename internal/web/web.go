@@ -266,6 +266,18 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 			s.r.Changes[j].Approved = true
 		}
 	}
+	// Una seconda approvazione può far nascere una regola: la si propone già in questo giro.
+	apps, err := review.Approvals(s.stateDir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	stored, err := rules.Load(s.stateDir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.r.SuggestedRules = rules.Suggest(apps, stored)
 	w.WriteHeader(http.StatusNoContent)
 }
 

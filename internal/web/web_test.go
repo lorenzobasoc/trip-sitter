@@ -354,3 +354,21 @@ func TestIndexListsOpenComments(t *testing.T) {
 		}
 	}
 }
+
+// La seconda approvazione, fatta dalla pagina, deve proporre la regola nello stesso giro.
+func TestApproveSuggestsRuleInSameRound(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.N = 2
+	old := r.Changes[0]
+	old.Key = "k0"
+	if err := review.Approve(stateDir, old, 1); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body := do(t, h, http.MethodGet, "/", "").Body.String(); strings.Contains(body, "Nessuna regola proposta.") {
+		t.Fatalf("dopo la seconda approvazione la regola non è proposta")
+	}
+}
