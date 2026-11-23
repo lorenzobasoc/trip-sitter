@@ -215,12 +215,22 @@ func commandOf(c evidence.Command) commandView {
 	return commandView{Time: c.Time.Format("15:04:05"), Command: c.Command, Esito: esito, Stdout: c.Stdout, Stderr: c.Stderr}
 }
 
+// elementNote è un commento su un elemento della pagina componenti; N lo numera nello scenario.
+type elementNote struct {
+	N        int    `json:"n"`
+	Side     string `json:"side"`
+	Selector string `json:"selector"`
+	Text     string `json:"text"`
+}
+
 type feData struct {
 	Component string
 	Scenario  string
 	Scenarios []string
 	Base      string
 	Head      string
+	Round     int
+	Notes     []elementNote
 }
 
 func (s *server) fe(w http.ResponseWriter, req *http.Request) {
@@ -240,6 +250,20 @@ func (s *server) fe(w http.ResponseWriter, req *http.Request) {
 	if _, ok := scenarios[scenario]; !ok {
 		scenario = names[0]
 	}
+	open, err := feedback.Open(s.stateDir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	prefix := name + "|" + scenario + "|"
+	var notes []elementNote
+	for _, c := range open {
+		if c.Target.Kind != "element" || !strings.HasPrefix(c.Target.Ref, prefix) {
+			continue
+		}
+		side, selector, _ := strings.Cut(strings.TrimPrefix(c.Target.Ref, prefix), "|")
+		notes = append(notes, elementNote{N: len(notes) + 1, Side: side, Selector: selector, Text: c.Text})
+	}
 	suffix := "&scenario=" + url.QueryEscape(scenario)
 	s.render(w, feTmpl, feData{
 		Component: name,
@@ -247,6 +271,8 @@ func (s *server) fe(w http.ResponseWriter, req *http.Request) {
 		Scenarios: names,
 		Base:      urls[0] + suffix,
 		Head:      urls[1] + suffix,
+		Round:     s.r.N,
+		Notes:     notes,
 	})
 }
 
@@ -316,9 +342,10 @@ func (s *server) acceptRule(w http.ResponseWriter, req *http.Request) {
 
 func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 	var body struct {
-		Target feedback.Target `json:"target"`
-		Text   string          `json:"text"`
-		HTML   string          `json:"html"` // solo element: l'iframe non lo mette nel target
+		Target   feedback.Target `json:"target"`
+		Text     string          `json:"text"`
+		BaseHTML string          `json:"base_html"` // solo element: l'iframe non lo mette nel target
+		HeadHTML string          `json:"head_html"`
 	}
 	if !decodeBody(w, req, &body) {
 		return
@@ -329,7 +356,7 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	ev, err := s.evidence(body.Target, body.HTML)
+	ev, err := s.evidence(body.Target, body.BaseHTML, body.HeadHTML)
 	s.mu.Unlock()
 	if errors.Is(err, errUnknownTarget) {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -349,7 +376,7 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 }
 
 // evidence costruisce le prove del commento a partire dal round; errUnknownTarget se il riferimento non esiste.
-func (s *server) evidence(t feedback.Target, html string) (map[string]any, error) {
+func (s *server) evidence(t feedback.Target, baseHTML, headHTML string) (map[string]any, error) {
 	switch t.Kind {
 	case "change":
 		c, ok := s.change(t.Ref)
@@ -397,7 +424,14 @@ func (s *server) evidence(t feedback.Target, html string) (map[string]any, error
 		if _, ok := s.pv[parts[0]]; !ok {
 			return nil, errUnknownTarget
 		}
-		return map[string]any{"component": parts[0], "scenario": parts[1], "side": parts[2], "selector": parts[3], "html": html}, nil
+		// Un lato senza elemento corrispondente resta esplicito nelle prove.
+		if baseHTML == "" {
+			baseHTML = "(no matching element on base)"
+		}
+		if headHTML == "" {
+			headHTML = "(no matching element on head)"
+		}
+		return map[string]any{"component": parts[0], "scenario": parts[1], "side": parts[2], "selector": parts[3], "base_html": baseHTML, "head_html": headHTML}, nil
 	}
 	return nil, fmt.Errorf("invalid target kind: %q", t.Kind)
 }

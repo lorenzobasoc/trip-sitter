@@ -164,6 +164,76 @@ func TestFEPage(t *testing.T) {
 	}
 }
 
+// Un commento su un elemento porta l'HTML di entrambi i lati, non solo di quello cliccato.
+func TestCommentOnElementCarriesBothSides(t *testing.T) {
+	r, stateDir := testRound(t)
+	pv := Previews{"Cart": {"http://127.0.0.1:18101/", "http://127.0.0.1:18102/"}}
+	body := `{"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Il bottone è sparito.","base_html":"<button>Pay</button>","head_html":"<button>Pagare</button>"}`
+	rec := do(t, Handler(stateDir, r, pv, make(chan string, 1)), http.MethodPost, "/api/comments", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
+	}
+	open, err := feedback.Open(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 1 {
+		t.Fatalf("attesi 1 commento aperto, trovati %d", len(open))
+	}
+	ev := open[0].Evidence
+	if ev["side"] != "head" || ev["selector"] != "button.pay" || ev["scenario"] != "default" {
+		t.Fatalf("evidence = %v", ev)
+	}
+	if ev["base_html"] != "<button>Pay</button>" || ev["head_html"] != "<button>Pagare</button>" {
+		t.Fatalf("evidence = %v, attesi entrambi i lati", ev)
+	}
+}
+
+// Un lato senza elemento corrispondente diventa un marcatore, non una stringa vuota.
+func TestCommentOnElementMissingSide(t *testing.T) {
+	r, stateDir := testRound(t)
+	pv := Previews{"Cart": {"http://127.0.0.1:18101/", "http://127.0.0.1:18102/"}}
+	body := `{"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Compare solo qui.","base_html":"","head_html":"<button>Pagare</button>"}`
+	if rec := do(t, Handler(stateDir, r, pv, make(chan string, 1)), http.MethodPost, "/api/comments", body); rec.Code != http.StatusOK {
+		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
+	}
+	open, err := feedback.Open(stateDir)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("Open: %v, %d commenti", err, len(open))
+	}
+	if open[0].Evidence["base_html"] != "(no matching element on base)" {
+		t.Fatalf("base_html = %v", open[0].Evidence["base_html"])
+	}
+}
+
+// La pagina componenti elenca solo le note dello scenario mostrato, numerate.
+func TestFEPageListsNotes(t *testing.T) {
+	r, stateDir := testRound(t)
+	pv := Previews{"Cart": {"http://127.0.0.1:18101/?component=Cart", "http://127.0.0.1:18102/?component=Cart"}}
+	h := Handler(stateDir, r, pv, make(chan string, 1))
+	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Nota uno."}`)
+	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|altro|base|h1"},"text":"Altro scenario."}`)
+	body := do(t, h, http.MethodGet, "/fe/Cart", "").Body.String()
+	if !strings.Contains(body, "1. head · button.pay — Nota uno.") {
+		t.Fatalf("la pagina FE non elenca la nota: %s", body)
+	}
+	if strings.Contains(body, "Altro scenario.") {
+		t.Fatalf("la pagina FE mostra una nota di un altro scenario")
+	}
+}
+
+// Il testo della nota è dell'utente: deve arrivare escapato.
+func TestFEPageEscapesNotes(t *testing.T) {
+	r, stateDir := testRound(t)
+	pv := Previews{"Cart": {"http://127.0.0.1:18101/", "http://127.0.0.1:18102/"}}
+	h := Handler(stateDir, r, pv, make(chan string, 1))
+	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|default|base|p"},"text":"<b>x</b>"}`)
+	body := do(t, h, http.MethodGet, "/fe/Cart", "").Body.String()
+	if !strings.Contains(body, "&lt;b&gt;") {
+		t.Fatalf("la nota non è escapata nella pagina FE")
+	}
+}
+
 // verdictRound: una sola change alta, nessun hunk non dichiarato né endpoint non testato.
 func verdictRound() *review.Round {
 	return &review.Round{

@@ -19,6 +19,10 @@ iframe { width: 100%; height: 100%; border: 1px solid #ccc; }
 <div><h2>Base</h2><iframe id="base" src="{{.Base}}"></iframe></div>
 <div><h2>Head (dopo l'agente)</h2><iframe id="head" src="{{.Head}}"></iframe></div>
 </div>
+<h2>Comments on this scenario</h2>
+<ol id="notes">{{range .Notes}}<li>{{.N}}. {{.Side}} · {{.Selector}} — {{.Text}}</li>{{end}}</ol>
+{{if not .Notes}}<p>No comments yet.</p>{{end}}
+<script type="application/json" id="notes-data">{{.Notes}}</script>
 <script>
 window.addEventListener('message', function (e) {
   if (!e.data || e.data.type !== 'ts-comment') return;

@@ -20,7 +20,7 @@ type Comment struct {
 	Round    int            `json:"round"`
 	Target   Target         `json:"target"`
 	Text     string         `json:"text"`
-	Evidence map[string]any `json:"evidence"` // change: request, endpoint, base, head; element: component, scenario, side, selector, html; undeclared: file, lines, text
+	Evidence map[string]any `json:"evidence"` // change: request, endpoint, base, head; element: component, scenario, side, selector, base_html, head_html; undeclared: file, lines, text
 	Status   string         `json:"status"`   // open|sent
 }
 
