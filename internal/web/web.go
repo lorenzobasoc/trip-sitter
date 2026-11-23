@@ -48,7 +48,7 @@ var (
 	feTmpl    = template.Must(template.ParseFS(templatesFS, "templates/fe.html"))
 )
 
-var errUnknownTarget = errors.New("target sconosciuto")
+var errUnknownTarget = errors.New("unknown target")
 
 var kindLabels = map[string]string{
 	"removed":          "field removed",
@@ -261,7 +261,7 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.r.Changes, func(c model.Change) bool { return c.Key == body.Key })
 	if i < 0 {
-		http.Error(w, "change sconosciuta", http.StatusNotFound)
+		http.Error(w, "unknown change", http.StatusNotFound)
 		return
 	}
 	if err := review.Approve(s.stateDir, s.r.Changes[i], s.r.N); err != nil {
@@ -298,7 +298,7 @@ func (s *server) acceptRule(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if body.Endpoint == "" || body.Path == "" {
-		http.Error(w, "endpoint e path sono obbligatori", http.StatusBadRequest)
+		http.Error(w, "endpoint and path are required", http.StatusBadRequest)
 		return
 	}
 	s.mu.Lock()
@@ -325,7 +325,7 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 	}
 	text := strings.TrimSpace(body.Text)
 	if text == "" {
-		http.Error(w, "testo vuoto", http.StatusBadRequest)
+		http.Error(w, "empty comment", http.StatusBadRequest)
 		return
 	}
 	s.mu.Lock()
@@ -365,7 +365,7 @@ func (s *server) evidence(t feedback.Target, html string) (map[string]any, error
 		// Il ref è "file:start-end": il file può contenere ":", le righe no.
 		i := strings.LastIndex(t.Ref, ":")
 		if i < 0 {
-			return nil, fmt.Errorf("ref non valido: %q", t.Ref)
+			return nil, fmt.Errorf("invalid ref: %q", t.Ref)
 		}
 		file, lines := t.Ref[:i], t.Ref[i+1:]
 		for _, h := range s.r.Undeclared {
@@ -392,14 +392,14 @@ func (s *server) evidence(t feedback.Target, html string) (map[string]any, error
 		// Il ref è "componente|scenario|side|selector"; il selettore può contenere "|" e resta in coda.
 		parts := strings.SplitN(t.Ref, "|", 4)
 		if len(parts) != 4 || (parts[2] != "base" && parts[2] != "head") {
-			return nil, fmt.Errorf("ref elemento non valido: %q", t.Ref)
+			return nil, fmt.Errorf("invalid element ref: %q", t.Ref)
 		}
 		if _, ok := s.pv[parts[0]]; !ok {
 			return nil, errUnknownTarget
 		}
 		return map[string]any{"component": parts[0], "scenario": parts[1], "side": parts[2], "selector": parts[3], "html": html}, nil
 	}
-	return nil, fmt.Errorf("tipo di target non valido: %q", t.Kind)
+	return nil, fmt.Errorf("invalid target kind: %q", t.Kind)
 }
 
 func (s *server) decision(w http.ResponseWriter, req *http.Request) {
@@ -410,13 +410,13 @@ func (s *server) decision(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if body.Decision != "approved" && body.Decision != "sent_back" {
-		http.Error(w, "decisione non valida", http.StatusBadRequest)
+		http.Error(w, "invalid decision", http.StatusBadRequest)
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.done {
-		http.Error(w, "decisione già registrata", http.StatusConflict)
+		http.Error(w, "decision already recorded", http.StatusConflict)
 		return
 	}
 	s.r.Decision = body.Decision
@@ -467,7 +467,7 @@ func (s *server) render(w http.ResponseWriter, t *template.Template, data any) {
 // decodeBody legge il JSON della richiesta; in caso di errore risponde 400 e restituisce false.
 func decodeBody(w http.ResponseWriter, req *http.Request, v any) bool {
 	if err := json.NewDecoder(req.Body).Decode(v); err != nil {
-		http.Error(w, "JSON non valido: "+err.Error(), http.StatusBadRequest)
+		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
 		return false
 	}
 	return true

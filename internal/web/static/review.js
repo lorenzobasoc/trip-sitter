@@ -63,8 +63,22 @@ function focusAfter(entry) {
   return next ? next.id : null;
 }
 
-async function decide(decision) {
-  if (!(await send("/api/decision", { decision }))) return;
+// sendThen disabilita il bottone mentre la richiesta è in volo, così un secondo clic non la rimanda; a successo ricarica, se fallisce il bottone torna attivo.
+async function sendThen(btn, url, body, focusId) {
+  btn.disabled = true;
+  if (!(await send(url, body))) {
+    btn.disabled = false;
+    return;
+  }
+  refresh(focusId);
+}
+
+async function decide(btn, decision) {
+  btn.disabled = true;
+  if (!(await send("/api/decision", { decision }))) {
+    btn.disabled = false;
+    return;
+  }
   const text =
     decision === "approved"
       ? "Decision recorded: approved. You can close this tab."
@@ -77,21 +91,19 @@ async function decide(decision) {
   }
 }
 
-document.addEventListener("click", async (e) => {
+document.addEventListener("click", (e) => {
   const btn = e.target.closest?.("button[data-action]");
   if (!btn) return;
   const entry = btn.closest(".entry");
   switch (btn.dataset.action) {
     case "approve":
-      if (await send("/api/approve", { key: entry.dataset.ref })) refresh(focusAfter(entry));
+      sendThen(btn, "/api/approve", { key: entry.dataset.ref }, focusAfter(entry));
       break;
     case "fix":
-      if (await send("/api/comments", { target: { kind: entry.dataset.kind, ref: entry.dataset.ref }, text: FIX_TEXT })) {
-        refresh(focusAfter(entry));
-      }
+      sendThen(btn, "/api/comments", { target: { kind: entry.dataset.kind, ref: entry.dataset.ref }, text: FIX_TEXT }, focusAfter(entry));
       break;
     case "rule":
-      if (await send("/api/rules", { endpoint: btn.dataset.endpoint, path: btn.dataset.path })) refresh(null);
+      sendThen(btn, "/api/rules", { endpoint: btn.dataset.endpoint, path: btn.dataset.path }, null);
       break;
     case "cancel": {
       const details = btn.closest("details");
@@ -105,23 +117,21 @@ document.addEventListener("click", async (e) => {
     case "approve-round":
       // Il dialog si chiude anche in caso di errore, così il banner si vede.
       document.getElementById("approve-dialog").close();
-      decide("approved");
+      decide(btn, "approved");
       break;
     case "send-back":
-      decide("sent_back");
+      decide(btn, "sent_back");
       break;
   }
 });
 
-document.addEventListener("submit", async (e) => {
+document.addEventListener("submit", (e) => {
   const form = e.target;
   if (form.dataset.action !== "comment") return;
   e.preventDefault();
   const entry = form.closest(".entry");
   const text = form.elements.text.value;
-  if (await send("/api/comments", { target: { kind: entry.dataset.kind, ref: entry.dataset.ref }, text })) {
-    refresh(focusAfter(entry));
-  }
+  sendThen(form.querySelector('button[type="submit"]'), "/api/comments", { target: { kind: entry.dataset.kind, ref: entry.dataset.ref }, text }, focusAfter(entry));
 });
 
 document.addEventListener("keydown", (e) => {
