@@ -131,19 +131,13 @@
 {{define "entry"}}{{if eq .Kind "change"}}
 <article class="entry change" id="e-{{.Key}}" tabindex="-1" data-kind="change" data-ref="{{.Ref}}" data-state="{{.State}}" data-blocking="{{.Blocking}}">
   <div class="base">
-    <div class="lab"><span class="sc">Base</span><code>{{.Change.Endpoint}}</code>{{with .Change.Path}}<code>{{.}}</code>{{end}}</div>
+    <div class="lab"><span class="sc">Base</span><code>{{.Change.Endpoint}}</code>{{with .Change.Path}}<span class="at">at</span><code>{{.}}</code>{{end}}</div>
     {{if .Change.Base}}<pre>{{valueLines .Change.Kind .Change.Base}}</pre>{{else}}<span class="absent">(absent)</span>{{end}}
   </div>
   <div class="rail"><span class="key">{{.Key}}</span><span class="det" aria-hidden="true"></span></div>
   <div class="head">
     <div class="lab">
-      <span class="sc">Head</span><span class="sc">{{.Change.KindLabel}}</span>
-      <span class="badge {{.Change.RelevanceClass}}">{{.Change.RelevanceLabel}}</span>
-      {{if .Change.New}}<span class="badge">new</span>{{end}}
-      {{if gt .Change.Count 1}}<span class="badge">in {{.Change.Count}} requests</span>{{end}}
-      {{if eq .State "approved"}}<span class="badge">approved</span>{{end}}
-      {{if .Change.Missed}}<span class="badge">not cited by the reviewer</span>{{end}}
-      {{with .Also}}<span class="badge">also {{range $i, $l := .}}{{if $i}}, {{end}}{{$l}}{{end}}</span>{{end}}
+      <span class="sc">Head</span><span class="meta">{{.Change.KindLabel}} · <span class="{{.Change.RelevanceClass}}">{{.Change.RelevanceLabel}}</span>{{if .Change.New}} · new{{end}}{{if gt .Change.Count 1}} · in {{.Change.Count}} requests{{end}}{{if eq .State "approved"}} · approved{{end}}{{if .Change.Missed}} · not cited by the reviewer{{end}}{{with .Also}} · also {{range $i, $l := .}}{{if $i}}, {{end}}{{$l}}{{end}}{{end}}</span>
     </div>
     {{if .Change.Head}}<pre>{{valueLines .Change.Kind .Change.Head}}</pre>{{else}}<span class="absent">(absent)</span>{{end}}
   </div>

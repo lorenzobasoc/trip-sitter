@@ -88,7 +88,7 @@ func TestApproveShowsOnReload(t *testing.T) {
 		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
 	}
 	rec := do(t, h, http.MethodGet, "/", "")
-	if !strings.Contains(rec.Body.String(), ">approved<") {
+	if !strings.Contains(rec.Body.String(), "· approved") {
 		t.Fatalf("dopo l'approvazione la pagina non mostra il badge \"approved\"")
 	}
 }

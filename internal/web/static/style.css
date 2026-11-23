@@ -90,9 +90,17 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.
   padding: 6px 14px;
   cursor: pointer;
 }
-.btn.primary { color: var(--rubric); border-color: var(--rubric); }
+/* Doppio filetto: il contorno esterno resta rosso anche con il focus, che tiene i suoi 2px. */
+.btn.primary {
+  color: var(--rubric);
+  border-color: var(--rubric);
+  outline: 1px solid var(--rubric);
+  outline-offset: 2px;
+}
+.btn.primary:focus-visible { outline-width: 2px; }
 /* Sull'ash il vermiglio scende sotto 4.5:1: in hover il testo diventa ink. */
 .btn.primary:hover:not(:disabled) { color: var(--ink); }
+.btn.primary:active:not(:disabled) { background: var(--rubric); color: var(--bone); }
 .btn:hover:not(:disabled),
 .acts button:hover,
 .acts summary:hover { background: var(--ash); }
@@ -168,6 +176,8 @@ details.hunks summary {
   font-size: 12px;
   padding: 4px 0;
 }
+details.hunks summary::before { content: "▸ "; }
+details.hunks[open] summary::before { content: "▾ "; }
 details.hunks pre {
   margin: 4px 0 0;
   padding: 4px 0 4px 10px;
@@ -216,8 +226,10 @@ details.hunks pre {
 }
 .lab .sc { color: var(--slate); }
 .lab .key { color: var(--rubric); font-size: 11px; letter-spacing: .14em; }
-.badge { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--slate); }
-.badge.high { color: var(--rubric); }
+.lab .at { color: var(--slate); }
+/* Riga di stato della voce: testo semplice, separato da " · " nel template */
+.meta { color: var(--slate); }
+.meta .high { color: var(--rubric); }
 .head pre { color: var(--ink); }
 .entry[data-state="open"] .head pre { color: var(--rubric); }
 .base pre { text-decoration: line-through var(--rubric) 1px; }
