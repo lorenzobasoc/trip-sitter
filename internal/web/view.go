@@ -156,11 +156,18 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 	for i := range findings {
 		f := &findings[i]
 		g := slices.IndexFunc(gs[:n], func(gr group) bool { return covers(gr.Hunks, f.File, f.Line) })
+		if g < 0 && covers(b.Undeclared, f.File, f.Line) {
+			g = x
+		}
+		// Riga fuori dagli hunk ma nello stesso file: va all'intento che tocca il file, altrimenti a X.
+		if g < 0 {
+			g = slices.IndexFunc(gs[:n], func(gr group) bool { return inFile(gr.Hunks, f.File) })
+		}
+		if g < 0 && inFile(b.Undeclared, f.File) {
+			g = x
+		}
 		if g < 0 {
 			g = y
-			if covers(b.Undeclared, f.File, f.Line) {
-				g = x
-			}
 		}
 		st := "open"
 		switch {
@@ -240,6 +247,11 @@ func covers(hs []intent.Hunk, file string, line int) bool {
 	return slices.ContainsFunc(hs, func(h intent.Hunk) bool {
 		return h.File == file && h.Start <= line && line <= h.End
 	})
+}
+
+// inFile: un hunk sta nello stesso file, a qualsiasi riga.
+func inFile(hs []intent.Hunk, file string) bool {
+	return slices.ContainsFunc(hs, func(h intent.Hunk) bool { return h.File == file })
 }
 
 // intentLetter: A…W per i primi intenti in ordine di dichiarazione; oltre, I24, I25… (posizione 1-based).

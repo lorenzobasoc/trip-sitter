@@ -426,6 +426,20 @@ func TestIndexListsOpenComments(t *testing.T) {
 	}
 }
 
+// Un commento su un elemento si legge come Componente · scenario · lato, non col riferimento grezzo.
+func TestIndexElementCommentReadable(t *testing.T) {
+	r, stateDir := testRound(t)
+	pv := Previews{"Cart": {"http://127.0.0.1:18101/", "http://127.0.0.1:18102/"}}
+	h := Handler(stateDir, r, pv, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|pieno|head|button.pay"},"text":"Keep the old label Paga"}`); rec.Code != http.StatusOK {
+		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	if !strings.Contains(body, "Cart · pieno · head") || strings.Contains(body, "Cart|pieno|head") {
+		t.Fatalf("la lista dei commenti non mostra Cart · pieno · head")
+	}
+}
+
 // La seconda approvazione, fatta dalla pagina, deve proporre la regola nello stesso giro.
 func TestApproveSuggestsRuleInSameRound(t *testing.T) {
 	r, stateDir := testRound(t)

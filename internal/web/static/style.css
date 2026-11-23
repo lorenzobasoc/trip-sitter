@@ -286,6 +286,7 @@ details.comment form > div { display: flex; gap: 10px; }
 .note .src { color: var(--slate); font-size: 12px; }
 .note-open { color: var(--slate); font-size: 13px; margin-bottom: 6px; }
 .note-open code { color: var(--ink); }
+.note-open .sel { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Evidenze in fondo alla pagina */
 .evidence {

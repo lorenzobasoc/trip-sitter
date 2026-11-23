@@ -107,6 +107,35 @@ func TestGroupsFindingByLine(t *testing.T) {
 	}
 }
 
+// Una riga fuori dagli hunk ma nello stesso file va all'intento che tocca quel file, poi a X se c'è un hunk non dichiarato nel file.
+func TestGroupsFindingSameFile(t *testing.T) {
+	r := &review.Round{
+		Intents: []intent.Intent{{ID: "a", Title: "Sconto"}, {ID: "b", Title: "Tasse"}},
+		ByIntent: map[string][]intent.Hunk{
+			"a": {{File: "backend/main.py", Start: 1, End: 2}},
+			"b": {{File: "backend/pricing.py", Start: 7, End: 12}},
+		},
+		Findings: []reviewer.Finding{{ID: "f1", File: "backend/pricing.py", Line: 13, Status: "unverified"}},
+	}
+	gs := groupsOf(r)
+	if b := groupAt(gs, "B"); !slices.Equal(keysOf(b.Entries), []string{"B1"}) || b.Entries[0].Ref != "f1" {
+		t.Fatalf("gruppo B = %+v, atteso f1", b.Entries)
+	}
+	if y := groupAt(gs, "Y"); len(y.Entries) != 0 {
+		t.Fatalf("gruppo Y = %+v, atteso vuoto", y.Entries)
+	}
+
+	r = &review.Round{
+		Intents:    []intent.Intent{{ID: "a", Title: "Sconto"}},
+		ByIntent:   map[string][]intent.Hunk{"a": {{File: "backend/main.py", Start: 1, End: 2}}},
+		Undeclared: []intent.Hunk{{File: "backend/pricing.py", Start: 20, End: 21}},
+		Findings:   []reviewer.Finding{{ID: "f1", File: "backend/pricing.py", Line: 13, Status: "unverified"}},
+	}
+	if x := groupAt(groupsOf(r), "X"); !slices.Equal(keysOf(x.Entries), []string{"X1", "X2"}) || x.Entries[1].Ref != "f1" {
+		t.Fatalf("gruppo X = %+v, atteso f1 in coda", x.Entries)
+	}
+}
+
 func TestGroupsChangeInTwoIntents(t *testing.T) {
 	r := &review.Round{
 		Intents: []intent.Intent{{ID: "a"}, {ID: "b"}},

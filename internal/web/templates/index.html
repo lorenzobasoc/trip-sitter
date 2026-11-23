@@ -175,4 +175,4 @@
 
 {{define "rule-text"}}<p>Ignore <code>{{.Path}}</code> in <code>{{.Endpoint}}</code></p><div class="acts"><button type="button" data-action="rule" data-endpoint="{{.Endpoint}}" data-path="{{.Path}}">Accept rule</button></div>{{end}}
 
-{{define "open"}}{{range .Open}}<div class="note-open">{{if eq .Target.Kind "change"}}<code>{{index .Evidence "endpoint"}}</code>{{else}}<code>{{.Target.Kind}} {{.Target.Ref}}</code>{{end}}: {{.Text}}</div>{{else}}<p class="empty">No open comments.</p>{{end}}{{end}}
+{{define "open"}}{{range .Open}}<div class="note-open">{{if eq .Target.Kind "element"}}<code>{{index .Evidence "component"}} · {{index .Evidence "scenario"}} · {{index .Evidence "side"}}</code><span class="src sel" title="{{index .Evidence "selector"}}">{{index .Evidence "selector"}}</span><div>{{.Text}}</div>{{else}}{{if eq .Target.Kind "change"}}<code>{{index .Evidence "endpoint"}}</code>{{else}}<code>{{.Target.Kind}} {{.Target.Ref}}</code>{{end}}: {{.Text}}{{end}}</div>{{else}}<p class="empty">No open comments.</p>{{end}}{{end}}
