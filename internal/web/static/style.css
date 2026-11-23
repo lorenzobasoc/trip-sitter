@@ -39,12 +39,15 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.
 
 /* Testata */
 .top {
+  padding: 0 40px;
+  border-bottom: 1px solid var(--ink);
+}
+.top-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px 24px;
   min-height: 58px;
-  padding: 0 40px;
-  border-bottom: 1px solid var(--ink);
 }
 .brand { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
 .round { color: var(--rubric); }
@@ -62,15 +65,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.
 .verdict-not-ready .shape { background: var(--rubric); border-color: var(--rubric); }
 .verdict-check .shape { border-color: var(--ink); }
 .verdict-ready { color: var(--slate); }
-.reasons {
-  flex: 1 1 0;
-  min-width: 0;
-  color: var(--slate);
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.reasons { margin: 0; padding: 0 0 12px; color: var(--slate); font-size: 13px; }
 .open-count { color: var(--ink); }
 .dec {
   margin-left: auto;
@@ -210,8 +205,7 @@ details.hunks pre {
 }
 .rail .det { display: block; margin: 6px auto 0; }
 .entry[data-state="approved"] .det { background: var(--rubric); }
-.entry[data-state="unverified"] .det,
-.entry[data-state="unverified"].finding { border-style: dashed; }
+.entry[data-state="unverified"] .det { border-style: dashed; }
 .lab {
   display: flex;
   flex-wrap: wrap;
@@ -226,7 +220,7 @@ details.hunks pre {
 .badge.high { color: var(--rubric); }
 .head pre { color: var(--ink); }
 .entry[data-state="open"] .head pre { color: var(--rubric); }
-.base pre { text-decoration: line-through; text-decoration-color: var(--rubric); text-decoration-thickness: 1px; }
+.base pre { text-decoration: line-through var(--rubric) 1px; }
 .absent { color: var(--slate); font-family: var(--mono); font-size: 12px; }
 .entry .acts {
   grid-column: 1 / 4;
@@ -251,6 +245,7 @@ details.hunks pre {
   padding: 2px 0 2px 14px;
   border-left: 1px solid var(--rubric);
 }
+.entry.finding[data-state="unverified"] { border-left-style: dashed; }
 .entry.finding .lab { display: block; margin-bottom: 4px; }
 .entry.finding .det { margin-right: 8px; }
 .entry.finding p { margin-bottom: 6px; }
@@ -351,8 +346,8 @@ dialog .dlg-actions { display: flex; gap: 10px; justify-content: flex-end; margi
 
 /* Telefono: nav in una riga scorrevole, voce con guida a sinistra */
 @media (max-width: 760px) {
-  .top { flex-wrap: wrap; padding: 12px 16px; }
-  .reasons { flex: 1 1 100%; white-space: normal; overflow: visible; }
+  .top { padding: 0 16px; }
+  .top-row { padding: 12px 0; min-height: 0; }
   .dec { margin-left: 0; padding-left: 0; border-left: 0; width: 100%; }
   .dec .btn { flex: 1; }
   .page { grid-template-columns: minmax(0, 1fr); }

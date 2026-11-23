@@ -8,19 +8,21 @@
 </head>
 <body data-round="{{.R.N}}">
 <header class="top">
-  <span class="brand">trip-sitter</span>
-  <span class="round sc">Round {{.R.N}}</span>
-  <nav class="tabs sc" aria-label="View">
-    <a href="/?view=intent"{{if eq .View "intent"}} aria-current="page"{{end}}>By intent</a>
-    <a href="/?view=blocking"{{if eq .View "blocking"}} aria-current="page"{{end}}>Blocking ({{.OpenCount}})</a>
-  </nav>
-  <span class="verdict sc {{.Verdict.Class}}"><span class="shape" aria-hidden="true"></span>{{.Verdict.Label}}</span>
-  {{with .Verdict.Reasons}}<span class="reasons" title="{{range $i, $r := .}}{{if $i}} · {{end}}{{$r}}{{end}}">{{range $i, $r := .}}{{if $i}} · {{end}}{{$r}}{{end}}</span>{{end}}
-  <span class="open-count sc">{{.OpenCount}} open</span>
-  <div class="dec">
-    <button type="button" class="btn" data-action="send-back"{{if not .Open}} disabled title="Add a comment first"{{end}}>Send back ({{len .Open}})</button>
-    <button type="button" class="btn primary" data-action="open-approve">Approve round…</button>
+  <div class="top-row">
+    <span class="brand">trip-sitter</span>
+    <span class="round sc">Round {{.R.N}}</span>
+    <nav class="tabs sc" aria-label="View">
+      <a href="/?view=intent"{{if eq .View "intent"}} aria-current="page"{{end}}>By intent</a>
+      <a href="/?view=blocking"{{if eq .View "blocking"}} aria-current="page"{{end}}>Blocking ({{.OpenCount}})</a>
+    </nav>
+    <span class="verdict sc {{.Verdict.Class}}"><span class="shape" aria-hidden="true"></span>{{.Verdict.Label}}</span>
+    <span class="open-count sc">{{.OpenCount}} open</span>
+    <div class="dec">
+      <button type="button" class="btn" data-action="send-back"{{if not .Open}} disabled title="Add a comment first"{{end}}>Send back ({{len .Open}})</button>
+      <button type="button" class="btn primary" data-action="open-approve">Approve round…</button>
+    </div>
   </div>
+  {{with .Verdict.Reasons}}<p class="reasons">{{range $i, $r := .}}{{if $i}} · {{end}}{{$r}}{{end}}</p>{{end}}
 </header>
 <div id="error" role="alert" hidden></div>
 
@@ -34,11 +36,11 @@
   {{end}}{{end}}
   <span class="sc side-sub">Evidence</span>
   <ul>
-    <li><a href="#components"><span class="k">C</span><span class="title">Components</span><span class="n">{{len .R.Components}}</span></a></li>
-    <li><a href="#commands"><span class="k">X</span><span class="title">Commands</span><span class="n">{{len .Commands}}</span></a></li>
-    <li><a href="#findings"><span class="k">R</span><span class="title">Reviewer findings</span><span class="n">{{len .Findings}}</span></a></li>
-    <li><a href="#rules"><span class="k">Q</span><span class="title">Proposed rules</span><span class="n">{{len .R.SuggestedRules}}</span></a></li>
-    <li><a href="#comments"><span class="k">O</span><span class="title">Open comments</span><span class="n">{{len .Open}}</span></a></li>
+    <li><a href="#components"><span class="k"></span><span class="title">Components</span><span class="n">{{len .R.Components}}</span></a></li>
+    <li><a href="#commands"><span class="k"></span><span class="title">Commands</span><span class="n">{{len .Commands}}</span></a></li>
+    <li><a href="#findings"><span class="k"></span><span class="title">Reviewer findings</span><span class="n">{{len .Findings}}</span></a></li>
+    <li><a href="#rules"><span class="k"></span><span class="title">Proposed rules</span><span class="n">{{len .R.SuggestedRules}}</span></a></li>
+    <li><a href="#comments"><span class="k"></span><span class="title">Open comments</span><span class="n">{{len .Open}}</span></a></li>
   </ul>
 </nav>
 
@@ -130,7 +132,7 @@
 <article class="entry change" id="e-{{.Key}}" tabindex="-1" data-kind="change" data-ref="{{.Ref}}" data-state="{{.State}}" data-blocking="{{.Blocking}}">
   <div class="base">
     <div class="lab"><span class="sc">Base</span><code>{{.Change.Endpoint}}</code>{{with .Change.Path}}<code>{{.}}</code>{{end}}</div>
-    {{if .Change.Base}}<pre>{{.Change.Base}}</pre>{{else}}<span class="absent">(absent)</span>{{end}}
+    {{if .Change.Base}}<pre>{{valueLines .Change.Kind .Change.Base}}</pre>{{else}}<span class="absent">(absent)</span>{{end}}
   </div>
   <div class="rail"><span class="key">{{.Key}}</span><span class="det" aria-hidden="true"></span></div>
   <div class="head">
@@ -143,7 +145,7 @@
       {{if .Change.Missed}}<span class="badge">not cited by the reviewer</span>{{end}}
       {{with .Also}}<span class="badge">also {{range $i, $l := .}}{{if $i}}, {{end}}{{$l}}{{end}}</span>{{end}}
     </div>
-    {{if .Change.Head}}<pre>{{.Change.Head}}</pre>{{else}}<span class="absent">(absent)</span>{{end}}
+    {{if .Change.Head}}<pre>{{valueLines .Change.Kind .Change.Head}}</pre>{{else}}<span class="absent">(absent)</span>{{end}}
   </div>
   <div class="acts">
     {{if ne .State "approved"}}<button type="button" data-action="approve">Approve</button><button type="button" data-action="fix">Ask to fix</button>{{end}}

@@ -374,6 +374,18 @@ func TestApproveSuggestsRuleInSameRound(t *testing.T) {
 	}
 }
 
+func TestIndexCallsOnePerLine(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Changes = []model.Change{{Key: "k1", Endpoint: "GET /pay", Kind: "calls", Relevance: "high",
+		Head: `[{"method":"GET","url":"http://x/rate","status":200},{"method":"POST","url":"http://x/pay","status":0}]`}}
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	for _, want := range []string{"GET http://x/rate · 200", "POST http://x/pay · no response"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("la pagina non contiene %q", want)
+		}
+	}
+}
+
 func TestStaticStyle(t *testing.T) {
 	r, stateDir := testRound(t)
 	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/static/style.css", "")

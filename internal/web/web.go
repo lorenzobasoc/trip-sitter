@@ -44,7 +44,7 @@ var templatesFS embed.FS
 var staticFS embed.FS
 
 var (
-	indexTmpl = template.Must(template.ParseFS(templatesFS, "templates/index.html"))
+	indexTmpl = template.Must(template.New("index.html").Funcs(template.FuncMap{"valueLines": valueLines}).ParseFS(templatesFS, "templates/index.html"))
 	feTmpl    = template.Must(template.ParseFS(templatesFS, "templates/fe.html"))
 )
 

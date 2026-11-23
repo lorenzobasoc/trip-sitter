@@ -2,9 +2,11 @@ package web
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"trip-sitter/internal/diff"
 	"trip-sitter/internal/intent"
@@ -43,6 +45,31 @@ type group struct {
 type ruleView struct {
 	rules.Rule
 	Key string
+}
+
+// valueLines mostra i valori di calls e queries una voce per riga; se il JSON non si legge, resta com'è.
+func valueLines(kind, v string) string {
+	switch kind {
+	case "calls":
+		var cs []model.Call
+		if json.Unmarshal([]byte(v), &cs) == nil && len(cs) > 0 {
+			lines := make([]string, len(cs))
+			for i, c := range cs {
+				esito := strconv.Itoa(c.Status)
+				if c.Status == 0 {
+					esito = "no response"
+				}
+				lines[i] = c.Method + " " + c.URL + " · " + esito
+			}
+			return strings.Join(lines, "\n")
+		}
+	case "queries":
+		var qs []string
+		if json.Unmarshal([]byte(v), &qs) == nil && len(qs) > 0 {
+			return strings.Join(qs, "\n")
+		}
+	}
+	return v
 }
 
 // OpenCount: voci ancora aperte del gruppo, per la nav.
