@@ -378,3 +378,168 @@ dialog .dlg-actions { display: flex; gap: 10px; justify-content: flex-end; margi
   .entry .acts { grid-column: 2; grid-row: 3; padding-left: 0; }
   .entry.finding { margin-right: 0; }
 }
+
+/* Pagina componenti: base | filo | head | margine, con la guida in testata */
+.fe-page { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+.fe-name { font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -.01em; }
+.fe-back { text-decoration: none; }
+.fe-scenario { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.fe-scenario select {
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--bone);
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  padding: 4px 8px;
+}
+.fe-guide { padding: 0 0 12px; color: var(--slate); font-size: 14px; }
+.fe-guide kbd {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  padding: 1px 5px;
+}
+
+.fe-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr) 300px;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "bh . hh m"
+    "bf rail hf m";
+  padding: 0 40px 16px;
+}
+#base-label { grid-area: bh; }
+#head-label { grid-area: hh; }
+#base { grid-area: bf; }
+#head { grid-area: hf; }
+#rail { grid-area: rail; }
+.fe-margin { grid-area: m; }
+.fe-label { font-weight: 400; color: var(--slate); padding: 12px 0 8px; }
+#base, #head {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid var(--ash);
+  background: #fff;
+}
+
+/* Filo centrale: un quadratino rosso per nota, stessa forma dei pin negli iframe */
+#rail {
+  list-style: none;
+  margin: 0;
+  padding: 12px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  border-left: 1px solid var(--rubric);
+  border-right: 1px solid var(--rubric);
+}
+#rail button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  font: 11px/18px system-ui, sans-serif;
+  color: #fff;
+  background: var(--rubric);
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+#rail button:hover { background: var(--ink); }
+#rail button:active { transform: translateY(1px); }
+@media (prefers-reduced-motion: no-preference) {
+  #rail button { transition: background-color .15s ease-out, transform .1s ease-out; }
+}
+
+.fe-margin { overflow-y: auto; min-height: 0; padding-top: 12px; }
+.fe-composer { display: grid; gap: 10px; margin-bottom: 28px; }
+.fe-composer textarea {
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--bone);
+  border: 1px solid var(--ash);
+  border-radius: 0;
+  resize: vertical;
+}
+.fe-composer textarea::placeholder { color: var(--slate); }
+.fe-composer summary { cursor: pointer; color: var(--slate); }
+.fe-composer pre {
+  max-height: 200px;
+  overflow: auto;
+  margin-top: 6px;
+  padding: 6px 0 6px 10px;
+  border-left: 1px solid var(--ash);
+}
+.fe-acts { display: flex; gap: 10px; }
+
+.fe-notes { list-style: none; margin: 0; padding: 0; }
+.fe-notes li { display: flex; gap: 10px; padding-bottom: 14px; }
+.fe-notes li + li { padding-top: 14px; border-top: 1px solid var(--ash); }
+.fe-notes li > div { min-width: 0; }
+.fe-notes .empty { color: var(--slate); }
+.fe-note-n { flex: none; min-width: 1.2em; color: var(--rubric); font-size: 13px; font-weight: 600; }
+.fe-where { display: flex; gap: 8px; min-width: 0; color: var(--slate); font-size: 12px; }
+.fe-where > span:first-child { flex: none; }
+.fe-sel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fe-notes p { margin-top: 2px; }
+
+/* Sotto 1100px il margine scende sotto e gli iframe hanno altezza fissa */
+@media (max-width: 1100px) {
+  .fe-page { height: auto; overflow: visible; }
+  .fe-body {
+    grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "bh . hh"
+      "bf rail hf"
+      "m m m";
+    padding: 0 40px 40px;
+  }
+  #base, #head { height: 70vh; min-height: 360px; }
+  .fe-margin {
+    border-left: 0;
+    border-top: 1px solid var(--ash);
+    margin-top: 24px;
+    padding: 24px 0 0;
+    overflow: visible;
+  }
+}
+
+/* Telefono: iframe impilati, il filo diventa una riga tra base e head */
+@media (max-width: 760px) {
+  .fe-scenario { margin-left: 0; }
+  .fe-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      "bh"
+      "bf"
+      "rail"
+      "hh"
+      "hf"
+      "m";
+    padding: 0 16px 24px;
+  }
+  #base, #head { height: 60vh; min-height: 320px; }
+  #rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 8px 0;
+    border-left: 0;
+    border-right: 0;
+    border-top: 1px solid var(--rubric);
+    border-bottom: 1px solid var(--rubric);
+  }
+}

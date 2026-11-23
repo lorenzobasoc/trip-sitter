@@ -154,7 +154,7 @@ func TestFEPage(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /fe/Cart = %d", rec.Code)
 	}
-	for _, want := range []string{"18102", "scenario=default"} {
+	for _, want := range []string{"18102", "scenario=default", "trip-sitter · Cart · round 1", `id="base"`, `id="head"`, "data-guide", "Hold", `id="notes-data"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("la pagina FE non contiene %q", want)
 		}
@@ -214,7 +214,7 @@ func TestFEPageListsNotes(t *testing.T) {
 	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Nota uno."}`)
 	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|altro|base|h1"},"text":"Altro scenario."}`)
 	body := do(t, h, http.MethodGet, "/fe/Cart", "").Body.String()
-	if !strings.Contains(body, "1. head · button.pay — Nota uno.") {
+	if !strings.Contains(body, `data-n="1"`) || !strings.Contains(body, "button.pay") || !strings.Contains(body, "Nota uno.") {
 		t.Fatalf("la pagina FE non elenca la nota: %s", body)
 	}
 	if strings.Contains(body, "Altro scenario.") {

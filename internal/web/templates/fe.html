@@ -1,45 +1,50 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<title>trip-sitter: {{.Component}}</title>
-<style>
-body { font-family: system-ui, sans-serif; margin: 1rem; }
-.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; height: 80vh; }
-iframe { width: 100%; height: 100%; border: 1px solid #ccc; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trip-sitter · {{.Component}} · round {{.Round}}</title>
+<link rel="stylesheet" href="/static/style.css">
 </head>
-<body data-component="{{.Component}}" data-scenario="{{.Scenario}}">
-<p><a href="/">Torna alla review</a></p>
-<h1>{{.Component}}</h1>
-<form method="get">
-<label>Scenario <select name="scenario" onchange="this.form.submit()">{{range .Scenarios}}<option value="{{.}}"{{if eq . $.Scenario}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-</form>
-<div class="cols">
-<div><h2>Base</h2><iframe id="base" src="{{.Base}}"></iframe></div>
-<div><h2>Head (dopo l'agente)</h2><iframe id="head" src="{{.Head}}"></iframe></div>
-</div>
-<h2>Comments on this scenario</h2>
-<ol id="notes">{{range .Notes}}<li>{{.N}}. {{.Side}} · {{.Selector}} — {{.Text}}</li>{{end}}</ol>
-{{if not .Notes}}<p>No comments yet.</p>{{end}}
+<body class="fe-page" data-component="{{.Component}}" data-scenario="{{.Scenario}}">
+<header class="top">
+  <div class="top-row">
+    <a class="round sc fe-back" href="/">← Round {{.Round}}</a>
+    <h1 class="fe-name">{{.Component}}</h1>
+    <form method="get" class="fe-scenario">
+      <label class="sc">Scenario <select name="scenario">{{range .Scenarios}}<option value="{{.}}"{{if eq . $.Scenario}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <noscript><button type="submit" class="btn">Show</button></noscript>
+    </form>
+  </div>
+  <p class="fe-guide" data-guide>Hold <kbd data-alt-key>Alt (⌥ Option on Mac)</kbd> and click any part of either side to comment on it. The agent gets that part from both sides.</p>
+</header>
+<div id="error" role="alert" hidden></div>
+
+<main class="fe-body">
+  <h2 id="base-label" class="sc fe-label">Base</h2>
+  <h2 id="head-label" class="sc fe-label">Head (after the agent)</h2>
+  <iframe id="base" src="{{.Base}}" title="Base"></iframe>
+  <iframe id="head" src="{{.Head}}" title="Head (after the agent)"></iframe>
+  <ol id="rail">{{range .Notes}}<li><button type="button" data-action="select-note" data-n="{{.N}}">{{.N}}</button></li>{{end}}</ol>
+  <aside class="margin fe-margin">
+    <form id="composer" class="fe-composer" hidden>
+      <h3 id="composer-title" class="sc"></h3>
+      <textarea name="text" required placeholder="What should change?"></textarea>
+      <details><summary class="sc">Base HTML</summary><pre id="composer-base"></pre></details>
+      <details><summary class="sc">Head HTML</summary><pre id="composer-head"></pre></details>
+      <div class="fe-acts">
+        <button type="submit" class="btn primary">Save comment</button>
+        <button type="button" class="btn" data-action="cancel">Cancel</button>
+      </div>
+    </form>
+    <section>
+      <h3 class="sc">Comments on this scenario</h3>
+      <ol id="notes" class="fe-notes">{{range .Notes}}<li><span class="fe-note-n">{{.N}}</span><div><div class="fe-where mono"><span>{{.Side}}</span><span class="fe-sel" title="{{.Selector}}">{{.Selector}}</span></div><p>{{.Text}}</p></div></li>{{else}}<li class="empty">No comments yet.</li>{{end}}</ol>
+    </section>
+  </aside>
+</main>
+
 <script type="application/json" id="notes-data">{{.Notes}}</script>
-<script>
-window.addEventListener('message', function (e) {
-  if (!e.data || e.data.type !== 'ts-comment') return;
-  var side = e.source === document.getElementById('base').contentWindow ? 'base'
-    : e.source === document.getElementById('head').contentWindow ? 'head' : '';
-  if (!side) return;
-  var text = prompt('Commento su ' + e.data.selector + ' (' + side + '):');
-  if (!text) return;
-  var ref = [document.body.dataset.component, document.body.dataset.scenario, side, e.data.selector].join('|');
-  fetch('/api/comments', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({target: {kind: 'element', ref: ref}, text: text, html: e.data.html})
-  }).then(function (res) {
-    alert(res.ok ? 'Commento salvato' : 'Errore ' + res.status);
-  });
-});
-</script>
+<script src="/static/fe.js" defer></script>
 </body>
 </html>
