@@ -95,9 +95,11 @@ const selectBox = overlay('outline:2px solid #c23a2a;background:rgba(194,58,42,.
 
 let hoverEl: Element | null = null;
 let selectedEl: Element | null = null;
+let selectedSelector: string | null = null;
 let pins: { n: number; selector: string }[] = [];
 let pinEls: HTMLDivElement[] = [];
 let lastTarget: Element | null = null;
+let refreshFrame = 0;
 
 function repaint(): void {
   place(hoverBox, hoverEl);
@@ -124,6 +126,17 @@ function paintPins(): void {
     document.documentElement.appendChild(node);
     pinEls.push(node);
   }
+}
+
+// Il componente può aggiornarsi dopo il render (fetch replay): ricalcola selezione e pin al più una volta per frame.
+function scheduleRefresh(): void {
+  if (refreshFrame) return;
+  refreshFrame = requestAnimationFrame(() => {
+    refreshFrame = 0;
+    selectedEl = lookup(selectedSelector);
+    repaint();
+    paintPins();
+  });
 }
 
 document.addEventListener('click', event => {
@@ -156,7 +169,8 @@ window.addEventListener('message', event => {
   if (event.source !== window.parent) return;
   const msg = event.data;
   if (msg?.type === 'ts-select') {
-    selectedEl = lookup(msg.selector);
+    selectedSelector = msg.selector ?? null;
+    selectedEl = lookup(selectedSelector);
     selectedEl?.scrollIntoView({ block: 'center' });
     repaint();
   } else if (msg?.type === 'ts-lookup') {
@@ -176,6 +190,8 @@ const Component = components[componentName] as ComponentType<any> | undefined;
 const props = scenarioSet[scenarioName] ?? scenarioSet.default ?? {};
 const root = document.getElementById('root');
 if (Component && root) {
+  // Overlay e pin sono fuori da #root, quindi le loro modifiche non fanno scattare l'observer.
+  new MutationObserver(scheduleRefresh).observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
   createRoot(root).render(<Component {...props} />);
   requestAnimationFrame(() => window.parent.postMessage({ type: 'ts-ready' }, '*'));
 }
