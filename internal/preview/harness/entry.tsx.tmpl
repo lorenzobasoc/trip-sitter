@@ -41,28 +41,132 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   return new Response(responseBody, { status });
 };
 
+function selectorOf(el: Element): string {
+  if (el.id && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return `#${CSS.escape(el.id)}`;
+  }
+  const parts: string[] = [];
+  for (let element: Element | null = el; element; element = element.parentElement) {
+    let index = 1;
+    for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+      if (sibling.tagName === element.tagName) index++;
+    }
+    parts.unshift(`${element.tagName.toLowerCase()}:nth-of-type(${index})`);
+  }
+  return parts.join(' > ');
+}
+
+// Overlay e pin stanno fuori da #root: il selettore del componente non li trova e non intercettano i click.
+function overlay(css: string): HTMLDivElement {
+  const el = document.createElement('div');
+  el.setAttribute('data-ts-overlay', '');
+  el.style.cssText = `position:fixed;pointer-events:none;z-index:2147483647;display:none;${css}`;
+  document.documentElement.appendChild(el);
+  return el;
+}
+
+function lookup(selector: string | null): Element | null {
+  if (!selector) return null;
+  try {
+    return document.querySelector(selector);
+  } catch {
+    return null;
+  }
+}
+
+function place(box: HTMLElement, el: Element | null): void {
+  if (!el || !el.isConnected) {
+    box.style.display = 'none';
+    return;
+  }
+  const r = el.getBoundingClientRect();
+  box.style.display = 'block';
+  box.style.left = `${r.left}px`;
+  box.style.top = `${r.top}px`;
+  box.style.width = `${r.width}px`;
+  box.style.height = `${r.height}px`;
+}
+
+const hoverBox = overlay('outline:2px solid #c23a2a;');
+const hoverLabel = document.createElement('span');
+hoverLabel.style.cssText = 'position:absolute;left:-2px;top:-18px;padding:0 4px;background:#c23a2a;color:#fff;font:11px system-ui;line-height:16px;white-space:nowrap;';
+hoverBox.appendChild(hoverLabel);
+const selectBox = overlay('outline:2px solid #c23a2a;background:rgba(194,58,42,.1);');
+
+let hoverEl: Element | null = null;
+let selectedEl: Element | null = null;
+let pins: { n: number; selector: string }[] = [];
+let pinEls: HTMLDivElement[] = [];
+let lastTarget: Element | null = null;
+
+function repaint(): void {
+  place(hoverBox, hoverEl);
+  place(selectBox, selectedEl);
+}
+
+function showHover(el: Element | null): void {
+  hoverEl = el && !el.hasAttribute('data-ts-overlay') ? el : null;
+  if (hoverEl) hoverLabel.textContent = hoverEl.tagName.toLowerCase() + (hoverEl.classList[0] ? `.${hoverEl.classList[0]}` : '');
+  repaint();
+}
+
+function paintPins(): void {
+  pinEls.forEach(pin => pin.remove());
+  pinEls = [];
+  for (const pin of pins) {
+    const el = lookup(pin.selector);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    const node = document.createElement('div');
+    node.setAttribute('data-ts-overlay', '');
+    node.textContent = String(pin.n);
+    node.style.cssText = `position:absolute;left:${r.left + window.scrollX}px;top:${r.top + window.scrollY}px;width:18px;height:18px;background:#c23a2a;color:#fff;font:11px system-ui;line-height:18px;text-align:center;pointer-events:none;z-index:2147483647;`;
+    document.documentElement.appendChild(node);
+    pinEls.push(node);
+  }
+}
+
 document.addEventListener('click', event => {
   if (!event.altKey) return;
   event.preventDefault();
   event.stopPropagation();
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
-  let selector: string;
-  if (target.id && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-    selector = `#${CSS.escape(target.id)}`;
-  } else {
-    const parts: string[] = [];
-    for (let element: Element | null = target; element; element = element.parentElement) {
-      let index = 1;
-      for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-        if (sibling.tagName === element.tagName) index++;
-      }
-      parts.unshift(`${element.tagName.toLowerCase()}:nth-of-type(${index})`);
-    }
-    selector = parts.join(' > ');
-  }
-  window.parent.postMessage({ type: 'ts-comment', selector, html: target.outerHTML.slice(0, 500) }, '*');
+  window.parent.postMessage({ type: 'ts-comment', selector: selectorOf(target), html: target.outerHTML.slice(0, 500) }, '*');
 }, true);
+
+document.addEventListener('mousemove', event => {
+  lastTarget = event.target instanceof Element ? event.target : null;
+  showHover(event.altKey ? lastTarget : null);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Alt') showHover(lastTarget);
+});
+document.addEventListener('keyup', event => {
+  if (event.key === 'Alt') showHover(null);
+});
+window.addEventListener('blur', () => showHover(null));
+window.addEventListener('scroll', repaint, true);
+window.addEventListener('resize', () => {
+  repaint();
+  paintPins();
+});
+
+window.addEventListener('message', event => {
+  if (event.source !== window.parent) return;
+  const msg = event.data;
+  if (msg?.type === 'ts-select') {
+    selectedEl = lookup(msg.selector);
+    selectedEl?.scrollIntoView({ block: 'center' });
+    repaint();
+  } else if (msg?.type === 'ts-lookup') {
+    const el = lookup(msg.selector);
+    window.parent.postMessage({ type: 'ts-lookup-result', id: msg.id, html: el ? el.outerHTML.slice(0, 500) : null }, '*');
+  } else if (msg?.type === 'ts-pins') {
+    pins = msg.pins ?? [];
+    paintPins();
+  }
+});
 
 const params = new URLSearchParams(window.location.search);
 const componentName = params.get('component') ?? Object.keys(components)[0];
@@ -71,4 +175,7 @@ const scenarioName = params.get('scenario') ?? Object.keys(scenarioSet)[0] ?? 'd
 const Component = components[componentName] as ComponentType<any> | undefined;
 const props = scenarioSet[scenarioName] ?? scenarioSet.default ?? {};
 const root = document.getElementById('root');
-if (Component && root) createRoot(root).render(<Component {...props} />);
+if (Component && root) {
+  createRoot(root).render(<Component {...props} />);
+  requestAnimationFrame(() => window.parent.postMessage({ type: 'ts-ready' }, '*'));
+}

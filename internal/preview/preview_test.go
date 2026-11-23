@@ -57,7 +57,7 @@ func TestWriteHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"../src/components/Cart", `"pieno"`, `POST /checkout`, `\"total\":85`} {
+	for _, want := range []string{"../src/components/Cart", `"pieno"`, `POST /checkout`, `\"total\":85`, "ts-ready", "ts-select", "ts-lookup", "ts-pins"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("entry.tsx manca %q", want)
 		}
