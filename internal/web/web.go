@@ -172,7 +172,14 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 	pos := map[string]int{} // Key → indice in data.Changes: la stessa Key compare in più richieste, una riga sola
 	for _, c := range s.r.Changes {
 		if i, ok := pos[c.Key]; ok {
-			data.Changes[i].Count++
+			cv := &data.Changes[i]
+			cv.Count++
+			cv.Undeclared = cv.Undeclared || c.Undeclared
+			for _, id := range c.Intents {
+				if !slices.Contains(cv.Intents, id) {
+					cv.Intents = append(cv.Intents, id)
+				}
+			}
 			continue
 		}
 		pos[c.Key] = len(data.Changes)
