@@ -1,0 +1,110 @@
+//go:build manual
+
+package web
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"trip-sitter/internal/diff"
+	"trip-sitter/internal/evidence"
+	"trip-sitter/internal/feedback"
+	"trip-sitter/internal/intent"
+	"trip-sitter/internal/model"
+	"trip-sitter/internal/review"
+	"trip-sitter/internal/reviewer"
+	"trip-sitter/internal/rules"
+)
+
+// TestManualServeFixture serve la review con dati realistici su 127.0.0.1:18100 finché non si fa Ctrl-C.
+// Esecuzione: go test -tags manual -run TestManualServeFixture -timeout 0 ./internal/web/
+func TestManualServeFixture(t *testing.T) {
+	stateDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(stateDir, "fixtures", "Cart"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "fixtures", "Cart", "pieno.json"), []byte(`{"items":[{"price":100}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const callsHead = `[{"method":"GET","url":"/rate","status":200},{"method":"GET","url":"/rate","status":200}]`
+	totalKey := diff.Key("POST /cart/total", "changed", "/total", "85.50")
+	callsKey := diff.Key("GET /rate", "calls", "", callsHead)
+	total := model.Change{Key: totalKey, Endpoint: "POST /cart/total", Kind: "changed", Path: "/total", Base: "90.00", Head: "85.50", Relevance: "high", New: true, Intents: []string{"loyalty-discount"}}
+	var changes []model.Change
+	for _, rid := range []string{"r001", "r002", "r003"} {
+		c := total
+		c.RequestID = rid
+		changes = append(changes, c)
+	}
+	changes = append(changes,
+		model.Change{Key: callsKey, RequestID: "r004", Endpoint: "GET /rate", Kind: "calls", Base: `[{"method":"GET","url":"/rate","status":200}]`, Head: callsHead, Relevance: "high", Intents: []string{"rate-cache"}},
+		model.Change{Key: diff.Key("GET /cart/42", "added", "/items/1/discount", "10"), RequestID: "r005", Endpoint: "GET /cart/42", Kind: "added", Path: "/items/1/discount", Head: "10", Relevance: "medium", Intents: []string{"loyalty-discount"}},
+		model.Change{Key: diff.Key("GET /users", "changed", "/0/created_at", `"2026-11-23T08:14:00Z"`), RequestID: "r006", Endpoint: "GET /users", Kind: "changed", Path: "/0/created_at", Base: `"2026-11-02T08:14:00Z"`, Head: `"2026-11-23T08:14:00Z"`, Relevance: "low", Approved: true, Undeclared: true},
+	)
+
+	var seed strings.Builder
+	for i := 1; i <= 200; i++ {
+		fmt.Fprintf(&seed, "seed row %03d ok\n", i)
+	}
+	ok := 0
+	now := time.Now()
+
+	r := &review.Round{
+		N:         3,
+		CreatedAt: now,
+		Requests: []model.Request{
+			{ID: "r001", Method: "POST", Path: "/cart/total"},
+			{ID: "r002", Method: "POST", Path: "/cart/total"},
+			{ID: "r003", Method: "POST", Path: "/cart/total"},
+			{ID: "r004", Method: "GET", Path: "/rate"},
+			{ID: "r005", Method: "GET", Path: "/cart/42"},
+			{ID: "r006", Method: "GET", Path: "/users"},
+		},
+		Changes: changes,
+		Intents: []intent.Intent{
+			{ID: "loyalty-discount", Title: "Apply 10% loyalty discount to cart total"},
+			{ID: "rate-cache", Title: "Cache exchange rate per request"},
+		},
+		ByIntent: map[string][]intent.Hunk{
+			"rate-cache":       {{File: "backend/app/pricing.py", Start: 13, End: 15, Text: "+_rates: dict[str, float] = {}\n+def get_rate(currency: str) -> float:\n+    return _rates.setdefault(currency, fetch_rate(currency))"}},
+			"loyalty-discount": {{File: "backend/app/pricing.py", Start: 20, End: 22, Text: "+    if customer.is_loyal:\n+        return subtotal * 0.10\n+    return 0.0"}},
+		},
+		Undeclared: []intent.Hunk{
+			{File: "backend/app/main.py", Start: 41, End: 41, Text: `+            "created_at": u.created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),`},
+			{File: "frontend/src/components/Cart.tsx", Start: 12, End: 14, Text: `+  const [coupon, setCoupon] = useState("")`},
+		},
+		Components: []string{"Cart"},
+		Commands: []evidence.Command{
+			{Time: now, Command: "cd backend && pytest -q", ExitCode: &ok, Stdout: "...\n3 passed in 0.42s\n"},
+			{Time: now, Command: "python seed.py --rows 200", ExitCode: &ok, Stdout: seed.String()},
+		},
+		Findings: []reviewer.Finding{
+			{ID: "f001", File: "backend/app/pricing.py", Line: 15, Text: "The rate is still fetched on every call: the cache does not hold across calls to /rate.", Severity: "high", ConfirmedBy: []string{callsKey}, Status: "confirmed"},
+			{ID: "f002", File: "backend/app/pricing.py", Line: 22, Text: "The 10% discount also applies to carts under 100, which the intent does not describe.", Severity: "medium", Status: "unverified"},
+		},
+		SuggestedRules: []rules.Rule{{Endpoint: "GET /users", Path: "/*/last_seen", Action: "ignore"}},
+	}
+	if _, err := feedback.Add(stateDir, feedback.Comment{
+		Round:    r.N,
+		Target:   feedback.Target{Kind: "change", Ref: totalKey},
+		Text:     "Check the loyalty tier too, not only the subtotal.",
+		Evidence: map[string]any{"endpoint": "POST /cart/total", "base": "90.00", "head": "85.50"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("Review di prova su " + URL + " (Ctrl-C per fermare)")
+	srv := &http.Server{Handler: Handler(stateDir, r, Previews{"Cart": {"about:blank", "about:blank"}}, make(chan string, 1)), ReadHeaderTimeout: 10 * time.Second}
+	t.Fatal(srv.Serve(ln))
+}
