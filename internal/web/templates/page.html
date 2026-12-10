@@ -10,3 +10,23 @@
 </header>
 {{with .Head.Tabs}}<nav class="subtabs" aria-label="Sections">{{range .}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
 {{end}}
+
+{{define "tests"}}<section class="frame">
+  <h2 class="frame-title">TEST RUNS</h2>
+  {{range .Runs}}{{template "row" .}}{{else}}<p class="empty">No test or build command ran since the previous round.</p>{{end}}
+</section>
+<section class="frame">
+  <h2 class="frame-title">COMMANDS</h2>
+  {{range .Commands}}{{template "row" .}}{{else}}<p class="empty">No command ran since the previous round.</p>{{end}}
+</section>
+<section class="frame">
+  <h2 class="frame-title">REPLAYED REQUESTS</h2>
+  <p class="line">{{.Requests}} {{if eq .Requests 1}}request{{else}}requests{{end}} replayed against base and head.</p>
+</section>
+<section class="frame">
+  <h2 class="frame-title">UNTESTED ENDPOINTS</h2>
+  {{range .Untested}}{{template "row" .}}{{else}}<p class="empty">Every endpoint of head is reached by a request.</p>{{end}}
+</section>{{end}}
+
+{{define "row"}}<div class="row" data-state="{{.State}}"><span class="row-name">{{.Name}}</span><span class="row-value">{{.Value}}</span>{{with .Label}}<span class="row-state">{{.}}</span>{{end}}</div>
+{{end}}

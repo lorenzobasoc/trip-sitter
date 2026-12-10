@@ -261,3 +261,39 @@ func intentLetter(i int) string {
 	}
 	return "I" + strconv.Itoa(i+1)
 }
+
+// changeViews prepara le righe della pagina: una per Key, con i dati della prima occorrenza.
+func changeViews(r *review.Round) []changeView {
+	var changes []changeView
+	pos := map[string]int{} // Key → indice in changes: la stessa Key compare in più richieste, una riga sola
+	for _, c := range r.Changes {
+		if i, ok := pos[c.Key]; ok {
+			cv := &changes[i]
+			cv.Count++
+			cv.Undeclared = cv.Undeclared || c.Undeclared
+			for _, id := range c.Intents {
+				if !slices.Contains(cv.Intents, id) {
+					cv.Intents = append(cv.Intents, id)
+				}
+			}
+			continue
+		}
+		pos[c.Key] = len(changes)
+		changes = append(changes, changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance, Missed: slices.Contains(r.Missed, c.Key), Count: 1})
+	}
+	return changes
+}
+
+// findingViews prepara le segnalazioni del revisore per la pagina.
+func findingViews(r *review.Round) []findingView {
+	var out []findingView
+	for _, f := range r.Findings {
+		out = append(out, findingView{Finding: f, SeverityLabel: relevanceLabels[f.Severity], StatusLabel: statusLabels[f.Status]})
+	}
+	return out
+}
+
+// pageGroups sono i gruppi della pagina (intenti, X, Y) con le loro voci.
+func pageGroups(r *review.Round) []group {
+	return buildGroups(r, changeViews(r), findingViews(r), review.Blocking(r))
+}

@@ -1,6 +1,14 @@
 package web
 
-import "trip-sitter/internal/review"
+import (
+	"fmt"
+	"slices"
+	"strconv"
+
+	"trip-sitter/internal/evidence"
+	"trip-sitter/internal/model"
+	"trip-sitter/internal/review"
+)
 
 // Card è una delle quattro card della barra dei passi (01 TEST … 04 RECAP).
 type Card struct {
@@ -44,25 +52,126 @@ type Heading struct {
 func sidesOf(r *review.Round) (be, fe bool) { return r.Area.BE, r.Area.FE }
 
 // cards restituisce sempre quattro card; active è il numero (1-4) della pagina corrente.
-// Segnaposto: stati e conteggi veri arrivano con il Task 2.
+// Legge i dati che approve modifica: il chiamante tiene s.mu.
 func cards(r *review.Round, active int) []Card {
-	be, fe := sidesOf(r)
 	cs := []Card{
-		{N: 1, Title: "TEST", State: "wait", Big: "—", Href: "/tests"},
-		{N: 2, Title: "BACKEND", State: "review", Big: "? changes", Href: "/backend"},
-		{N: 3, Title: "FRONTEND", State: "review", Big: "? changes", Href: "/frontend"},
-		{N: 4, Title: "RECAP", State: "wait", Big: "decide", Href: "/recap"},
+		testCard(evidence.ParseTests(r.Commands)),
+		backendCard(r),
+		frontendCard(r),
 	}
-	if !be {
-		cs[1] = Card{N: 2, Title: "BACKEND", State: "none", Big: "0 changes"}
-	}
-	if !fe {
-		cs[2] = Card{N: 3, Title: "FRONTEND", State: "none", Big: "0 changes"}
-	}
+	cs = append(cs, recapCard(cs))
 	for i := range cs {
 		cs[i].Active = cs[i].N == active
 	}
 	return cs
+}
+
+// testCard: fail se un tool fallisce, review se non ne gira nessuno o uno non dà un riepilogo, altrimenti ok.
+func testCard(runs []evidence.TestRun) Card {
+	c := Card{N: 1, Title: "TEST", Href: "/tests"}
+	var passed, failed int
+	var failing, unknown bool
+	for _, r := range runs {
+		switch r.State {
+		case "fail":
+			failing = true
+		case "unknown":
+			unknown = true
+		}
+		passed += r.Passed
+		failed += r.Failed
+	}
+	switch {
+	case failing && failed > 0:
+		c.State, c.Big = "fail", fmt.Sprintf("%d failed", failed)
+	case failing:
+		c.State, c.Big = "fail", "failed"
+	case unknown || len(runs) == 0:
+		c.State, c.Big = "review", "no tests"
+	case passed+failed > 0:
+		c.State, c.Big = "ok", fmt.Sprintf("%d/%d", passed, passed+failed)
+	default:
+		c.State, c.Big = "ok", "passed"
+	}
+	return c
+}
+
+// backendCard: fail se la head non risponde o ha uno status nuovo ≥ 500; review se restano gruppi aperti.
+func backendCard(r *review.Round) Card {
+	be, _ := sidesOf(r)
+	if !be {
+		return Card{N: 2, Title: "BACKEND", State: "none", Big: "0 changes"}
+	}
+	c := Card{N: 2, Title: "BACKEND", Href: "/backend"}
+	open := openGroups(pageGroups(r))
+	switch {
+	case headDown(r):
+		c.State, c.Big = "fail", "head down"
+	case newServerError(r):
+		c.State, c.Big = "fail", "new 5xx"
+	case open > 0:
+		c.State, c.Big = "review", counted(open, "change")
+	default:
+		c.State, c.Big = "ok", "approved"
+	}
+	return c
+}
+
+// frontendCard: review se ci sono componenti toccati. Le anteprime non sono ancora collegate (Task 6).
+func frontendCard(r *review.Round) Card {
+	_, fe := sidesOf(r)
+	if !fe {
+		return Card{N: 3, Title: "FRONTEND", State: "none", Big: "0 changes"}
+	}
+	c := Card{N: 3, Title: "FRONTEND", Href: "/frontend", State: "ok", Big: "approved"}
+	if n := len(r.Components); n > 0 {
+		c.State, c.Big = "review", counted(n, "change")
+	}
+	return c
+}
+
+// recapCard: ok se nelle card 01-03 non resta niente da vedere, altrimenti wait.
+func recapCard(cs []Card) Card {
+	c := Card{N: 4, Title: "RECAP", Href: "/recap", State: "ok", Big: "approve"}
+	if slices.ContainsFunc(cs, func(x Card) bool { return x.State == "review" || x.State == "fail" }) {
+		c.State, c.Big = "wait", "decide"
+	}
+	return c
+}
+
+// openGroups conta i gruppi con almeno una voce non approvata; il gruppo non dichiarato (X) è incluso.
+func openGroups(gs []group) int {
+	n := 0
+	for _, g := range gs {
+		if slices.ContainsFunc(g.Entries, func(e entry) bool { return e.State != "approved" }) {
+			n++
+		}
+	}
+	return n
+}
+
+// headDown: la head non risponde a nessuna richiesta (o non ha girato affatto).
+func headDown(r *review.Round) bool {
+	if len(r.Head) == 0 {
+		return len(r.Requests) > 0
+	}
+	return !slices.ContainsFunc(r.Head, func(h model.Response) bool { return h.Status != 0 })
+}
+
+// newServerError: uno status della head ≥ 500 che nel giro precedente non c'era.
+func newServerError(r *review.Round) bool {
+	return slices.ContainsFunc(r.Changes, func(c model.Change) bool {
+		n, _ := strconv.Atoi(c.Head)
+		return c.Kind == "status" && c.New && n >= 500
+	})
+}
+
+// counted scrive "1 change" o "3 changes".
+func counted(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
 }
 
 // nextAction è il bottone primario delle pagine segnaposto: la card abilitata dopo active.

@@ -310,10 +310,55 @@ body.app {
   position: absolute;
   top: -8px;
   left: 16px;
+  margin: 0;
   padding: 0 8px;
   background: var(--bg);
   font: 12px/1.4 var(--pixel);
   color: var(--title);
+}
+
+/* righe dentro una cornice: esito, comando, endpoint */
+.row {
+  --c: var(--muted);
+  display: flex;
+  align-items: baseline;
+  gap: 20px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.row[data-state="ok"] { --c: var(--ok); }
+.row[data-state="review"] { --c: var(--review); }
+.row[data-state="fail"] { --c: var(--bad); }
+
+.row-name {
+  flex: none;
+  min-width: 120px;
+  color: var(--title);
+}
+
+.row-value {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-state {
+  flex: none;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--c);
+}
+
+.line,
+.empty {
+  margin: 0;
+  color: var(--muted);
 }
 
 /* riga di prompt in basso */

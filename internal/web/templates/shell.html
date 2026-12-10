@@ -17,6 +17,7 @@
 {{end}}</nav>
 <main class="page">
 {{template "page" .}}
+{{with .Tests}}{{template "tests" .}}{{end}}
 </main>
 <footer class="prompt"><span class="caret">&gt;</span><span class="cursor" aria-hidden="true"></span></footer>
 </body>

@@ -197,10 +197,11 @@ type shellData struct {
 	Round                  int
 	Cards                  []Card
 	Head                   Heading
+	Tests                  *testsPage // solo la pagina Tests
 }
 
-// page rende una pagina della shell; active è il numero (1-4) della card corrente.
-func (s *server) page(w http.ResponseWriter, title string, active int, head Heading) {
+// page rende una pagina della shell; active è il numero (1-4) della card corrente, tests il corpo della pagina Tests.
+func (s *server) page(w http.ResponseWriter, title string, active int, head Heading, tests *testsPage) {
 	s.mu.Lock()
 	cs := cards(s.r, active)
 	round := s.r.N
@@ -215,6 +216,7 @@ func (s *server) page(w http.ResponseWriter, title string, active int, head Head
 		Round:   round,
 		Cards:   cs,
 		Head:    head,
+		Tests:   tests,
 	})
 }
 
@@ -232,7 +234,52 @@ func (s *server) root(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *server) tests(w http.ResponseWriter, _ *http.Request) {
-	s.page(w, "Tests", 1, Heading{Title: "Tests"})
+	s.mu.Lock()
+	body := testsOf(s.r)
+	s.mu.Unlock()
+	s.page(w, "Tests", 1, Heading{Title: "Tests"}, body)
+}
+
+// testsPage è il corpo della pagina Tests: esiti dei tool, comandi registrati, richieste e endpoint non testati.
+type testsPage struct {
+	Runs, Commands, Untested []rowView
+	Requests                 int
+}
+
+// rowView è una riga delle cornici: nome, valore e, se c'è, uno stato con etichetta.
+type rowView struct {
+	Name, Value, State, Label string
+}
+
+func testsOf(r *review.Round) *testsPage {
+	p := &testsPage{Requests: len(r.Requests)}
+	for _, t := range evidence.ParseTests(r.Commands) {
+		state := map[string]string{"pass": "ok", "fail": "fail", "unknown": "review"}[t.State]
+		p.Runs = append(p.Runs, rowView{Name: t.Tool, Value: runSummary(t), State: state, Label: stateLabels[state]})
+	}
+	for _, c := range r.Commands {
+		cv := commandOf(c)
+		p.Commands = append(p.Commands, rowView{Name: cv.Time, Value: cv.Command, Label: cv.Esito})
+	}
+	for _, e := range r.Untested {
+		p.Untested = append(p.Untested, rowView{Name: e, Value: "no request reaches it", State: "review", Label: stateLabels["review"]})
+	}
+	return p
+}
+
+// runSummary: "3 failed, 39 passed"; senza conteggi, lo stato in parole.
+func runSummary(t evidence.TestRun) string {
+	var parts []string
+	if t.Failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d failed", t.Failed))
+	}
+	if t.Passed > 0 {
+		parts = append(parts, fmt.Sprintf("%d passed", t.Passed))
+	}
+	if len(parts) == 0 {
+		parts = append(parts, map[string]string{"pass": "passed", "fail": "failed", "unknown": "no summary"}[t.State])
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (s *server) backend(w http.ResponseWriter, req *http.Request) {
@@ -240,7 +287,7 @@ func (s *server) backend(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend", Active: true}, {Label: "Endpoint map", Href: "/backend/map"}}})
+	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend", Active: true}, {Label: "Endpoint map", Href: "/backend/map"}}}, nil)
 }
 
 func (s *server) backendMap(w http.ResponseWriter, req *http.Request) {
@@ -248,7 +295,7 @@ func (s *server) backendMap(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend"}, {Label: "Endpoint map", Href: "/backend/map", Active: true}}})
+	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend"}, {Label: "Endpoint map", Href: "/backend/map", Active: true}}}, nil)
 }
 
 func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
@@ -256,7 +303,7 @@ func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend", Active: true}, {Label: "Components", Href: "/frontend/components"}}})
+	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend", Active: true}, {Label: "Components", Href: "/frontend/components"}}}, nil)
 }
 
 func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
@@ -264,12 +311,12 @@ func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}})
+	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}}, nil)
 }
 
 // recap è segnaposto: l'unica decisione del round (APPROVE ROUND, SEND BACK) arriva col Task 5.
 func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
-	s.page(w, "Recap", 4, Heading{Title: "Recap", Primary: Action{Label: "APPROVE ROUND"}})
+	s.page(w, "Recap", 4, Heading{Title: "Recap", Primary: Action{Label: "APPROVE ROUND"}}, nil)
 }
 
 func (s *server) index(w http.ResponseWriter, req *http.Request) {
@@ -286,30 +333,11 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 	if req.URL.Query().Get("view") == "blocking" {
 		data.View = "blocking"
 	}
-	var changes []changeView
-	pos := map[string]int{} // Key → indice in changes: la stessa Key compare in più richieste, una riga sola
-	for _, c := range s.r.Changes {
-		if i, ok := pos[c.Key]; ok {
-			cv := &changes[i]
-			cv.Count++
-			cv.Undeclared = cv.Undeclared || c.Undeclared
-			for _, id := range c.Intents {
-				if !slices.Contains(cv.Intents, id) {
-					cv.Intents = append(cv.Intents, id)
-				}
-			}
-			continue
-		}
-		pos[c.Key] = len(changes)
-		changes = append(changes, changeView{Change: c, KindLabel: kindLabels[c.Kind], RelevanceLabel: relevanceLabels[c.Relevance], RelevanceClass: c.Relevance, Missed: slices.Contains(s.r.Missed, c.Key), Count: 1})
-	}
 	for _, c := range s.r.Commands {
 		data.Commands = append(data.Commands, commandOf(c))
 	}
-	for _, f := range s.r.Findings {
-		data.Findings = append(data.Findings, findingView{Finding: f, SeverityLabel: relevanceLabels[f.Severity], StatusLabel: statusLabels[f.Status]})
-	}
-	data.Groups = buildGroups(s.r, changes, data.Findings, review.Blocking(s.r))
+	data.Findings = findingViews(s.r)
+	data.Groups = buildGroups(s.r, changeViews(s.r), data.Findings, review.Blocking(s.r))
 	data.Blocking = blockingEntries(data.Groups)
 	data.OpenCount = len(data.Blocking)
 	data.Unmatched = placeRules(data.Groups, s.r.Changes, s.r.SuggestedRules)
