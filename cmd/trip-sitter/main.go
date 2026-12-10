@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -18,7 +17,6 @@ import (
 	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/preview"
-	"trip-sitter/internal/proc"
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/web"
 	"trip-sitter/internal/workspace"
@@ -120,37 +118,42 @@ func projectDir() (string, error) {
 	return filepath.Abs(".")
 }
 
-// runReviewCmd esegue `review` (o `review --hook`) sulla root del progetto; Ctrl+C chiude le anteprime.
+// runReviewCmd esegue `review` (o `review --hook`) sulla root del progetto; Ctrl+C chiude la pagina e le anteprime.
 func runReviewCmd(hook bool) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	ctx, cancel := context.WithCancel(sigCtx)
+	defer cancel()
 	dir, err := projectDir()
 	if err != nil {
 		return err
 	}
-	return runReview(ctx, dir, hook, os.Stdin, os.Stdout, os.Stderr, func(r *review.Round) (string, error) {
-		return serveRound(ctx, dir, r, os.Stderr)
-	})
+	sess := &liveSession{ctx: ctx, cancel: cancel, dir: dir, stderr: os.Stderr}
+	defer sess.close()
+	err = runReview(ctx, dir, hook, os.Stdin, os.Stdout, os.Stderr, sess)
+	if sess.err != nil {
+		return sess.err
+	}
+	return err
 }
 
 // runReview esegue un giro su dir. Con hook delega a agent.StopHook; senza, stampa la decisione su stdout.
-// serve riceve il giro e restituisce la decisione dell'utente (in produzione serveRound).
-func runReview(ctx context.Context, dir string, hook bool, stdin io.Reader, stdout, stderr io.Writer, serve func(*review.Round) (string, error)) error {
+func runReview(ctx context.Context, dir string, hook bool, stdin io.Reader, stdout, stderr io.Writer, sess agent.Session) error {
 	if hook {
-		return agent.StopHook(ctx, dir, stdin, stdout, serve)
+		return agent.StopHook(ctx, dir, stdin, stdout, sess)
 	}
 	cfg, err := config.Load(dir)
 	if err != nil {
 		return err
 	}
-	r, err := review.Run(ctx, dir, cfg, os.Environ())
+	r, err := review.RunProgress(ctx, dir, cfg, os.Environ(), sess.Progress)
 	if err != nil {
 		return err
 	}
 	if err := review.Save(filepath.Join(dir, ".trip-sitter"), r); err != nil {
 		return err
 	}
-	decision, err := serve(r)
+	decision, err := sess.Serve(r)
 	if err != nil {
 		return err
 	}
@@ -158,27 +161,58 @@ func runReview(ctx context.Context, dir string, hook bool, stdin io.Reader, stdo
 	return nil
 }
 
-// serveRound avvia le anteprime (se ci sono componenti), apre la UI e attende la decisione.
+// liveSession è la pagina di un giro in questo processo. Parte al primo passo (o alla decisione): la pagina di
+// caricamento e il browser si aprono prima che il giro finisca. Se la pagina non parte il giro si annulla.
+type liveSession struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	dir    string
+	stderr io.Writer
+	live   *web.Live
+	err    error
+}
+
+// start avvia la pagina una volta e apre il browser; true se la pagina è attiva.
+func (s *liveSession) start() bool {
+	if s.live != nil || s.err != nil {
+		return s.live != nil
+	}
+	live, err := web.StartLive(s.ctx, filepath.Join(s.dir, ".trip-sitter"))
+	if err != nil {
+		s.err = err
+		s.cancel()
+		return false
+	}
+	s.live = live
+	if err := exec.Command("open", live.URL()).Run(); err != nil {
+		fmt.Fprintf(s.stderr, "avviso: browser non aperto, apri %s a mano (%v)\n", live.URL(), err)
+	}
+	return true
+}
+
+// Progress mostra un passo del giro nella pagina di caricamento.
+func (s *liveSession) Progress(e review.Event) {
+	if s.start() {
+		s.live.Progress(e)
+	}
+}
+
+// Serve avvia le anteprime, poi passa la pagina alla review e attende la decisione.
 // Le anteprime si fermano al ritorno. Un'anteprima che non parte non ferma il giro: la card Frontend lo dice.
-func serveRound(ctx context.Context, dir string, r *review.Round, stderr io.Writer) (string, error) {
-	stateDir := filepath.Join(dir, ".trip-sitter")
-	pv, stop := startPreviews(ctx, dir, r, stderr)
+func (s *liveSession) Serve(r *review.Round) (string, error) {
+	if !s.start() {
+		return "", s.err
+	}
+	s.live.Progress(review.Event{Step: "components and preview"})
+	pv, stop := startPreviews(s.ctx, s.dir, r, s.stderr)
 	defer stop()
-	// La pagina si apre solo quando risponde: il server parte dentro web.Serve, dopo questa funzione.
-	go func() {
-		wctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		if err := proc.WaitHTTP(wctx, web.URL, 10*time.Second); err != nil {
-			if wctx.Err() == nil {
-				fmt.Fprintf(stderr, "avviso: UI non raggiungibile, apri %s a mano (%v)\n", web.URL, err)
-			}
-			return
-		}
-		if err := exec.Command("open", web.URL).Run(); err != nil {
-			fmt.Fprintf(stderr, "avviso: browser non aperto, apri %s a mano (%v)\n", web.URL, err)
-		}
-	}()
-	return web.Serve(ctx, stateDir, r, pv)
+	return s.live.Serve(r, pv)
+}
+
+func (s *liveSession) close() {
+	if s.live != nil {
+		s.live.Close()
+	}
 }
 
 // startPreviews avvia l'anteprima di base e quella di head dei componenti toccati. Il base non riceve i componenti

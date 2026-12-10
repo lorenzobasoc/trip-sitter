@@ -103,6 +103,13 @@ func Run(ctx context.Context, cfg config.Config, side Side, sideDir string, reqs
 	return resps, nil
 }
 
+type replayKey struct{}
+
+// WithReplayProgress: fn riceve quante richieste Replay ha già inviato, dopo ognuna.
+func WithReplayProgress(ctx context.Context, fn func(done int)) context.Context {
+	return context.WithValue(ctx, replayKey{}, fn)
+}
+
 // Replay invia le richieste in ordine a baseURL; headers e x-trip-sitter-id vanno su ogni richiesta.
 func Replay(ctx context.Context, baseURL string, reqs []model.Request, headers map[string]string) ([]model.Response, error) {
 	out := make([]model.Response, 0, len(reqs))
@@ -135,6 +142,9 @@ func Replay(ctx context.Context, baseURL string, reqs []model.Request, headers m
 			return nil, err
 		}
 		out = append(out, model.Response{RequestID: r.ID, Status: resp.StatusCode, Body: b})
+		if fn, ok := ctx.Value(replayKey{}).(func(int)); ok {
+			fn(len(out))
+		}
 	}
 	return out, nil
 }

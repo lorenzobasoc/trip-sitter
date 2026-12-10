@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +17,7 @@ import (
 	"trip-sitter/internal/feedback"
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/review"
+	"trip-sitter/internal/testutil"
 )
 
 // changedRepo crea una repo con un file modificato fuori da backend/frontend: il giro non tocca i servizi.
@@ -54,7 +57,7 @@ func TestStopHookSentBack(t *testing.T) {
 		})
 		return "sent_back", err
 	}
-	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &stdout, serve); err != nil {
+	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &stdout, fakeSession{serve}); err != nil {
 		t.Fatal(err)
 	}
 	var out struct {
@@ -76,7 +79,7 @@ func TestStopHookApproved(t *testing.T) {
 	dir, _ := changedRepo(t)
 	var stdout bytes.Buffer
 	serve := func(*review.Round) (string, error) { return "approved", nil }
-	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &stdout, serve); err != nil {
+	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &stdout, fakeSession{serve}); err != nil {
 		t.Fatal(err)
 	}
 	if stdout.Len() != 0 {
@@ -107,7 +110,7 @@ func TestStopHookNoChanges(t *testing.T) {
 		t.Fatal("serve chiamato senza modifiche")
 		return "", nil
 	}
-	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &stdout, serve); err != nil {
+	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &stdout, fakeSession{serve}); err != nil {
 		t.Fatal(err)
 	}
 	if stdout.Len() != 0 {
@@ -157,10 +160,63 @@ func TestStopHookSkipsInsideReviewer(t *testing.T) {
 		t.Fatal("serve chiamato dentro il revisore")
 		return "", nil
 	}
-	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &stdout, serve); err != nil {
+	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &stdout, fakeSession{serve}); err != nil {
 		t.Fatal(err)
 	}
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout non vuoto: %s", stdout.String())
+	}
+}
+
+// fakeSession: sessione di prova senza pagina; serve è la decisione.
+type fakeSession struct {
+	serve func(*review.Round) (string, error)
+}
+
+func (f fakeSession) Progress(review.Event) {}
+
+func (f fakeSession) Serve(r *review.Round) (string, error) { return f.serve(r) }
+
+// recordSession registra i passi e se uno arriva dopo Serve.
+type recordSession struct {
+	events []review.Event
+	served bool
+	late   bool
+}
+
+func (s *recordSession) Progress(e review.Event) {
+	s.late = s.late || s.served
+	s.events = append(s.events, e)
+}
+
+func (s *recordSession) Serve(*review.Round) (string, error) {
+	s.served = true
+	return "approved", nil
+}
+
+func TestStopHookReportsProgressBeforeServe(t *testing.T) {
+	testutil.RequireDeps(t)
+	dir := testutil.NewSampleRepo(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	cfg := `{"copy_files":["backend/.env"],"backend":{"dir":"backend","start":"uvicorn app.main:app --port {port}","reset_db":"python seed.py","port":` + strconv.Itoa(port) + `},"frontend":{"dir":"frontend","components":"src/components"},"reviewer":{"disabled":true}}`
+	if err := os.WriteFile(filepath.Join(dir, ".trip-sitter.json"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(testutil.Root(), "testdata", ".venv", "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	sess := &recordSession{}
+	var out bytes.Buffer
+	if err := StopHook(context.Background(), dir, strings.NewReader("{}"), &out, sess); err != nil {
+		t.Fatal(err)
+	}
+	if len(sess.events) == 0 || sess.events[0].Step != "base started" {
+		t.Fatalf("passi = %+v", sess.events)
+	}
+	if !sess.served || sess.late {
+		t.Fatalf("served = %v, passo arrivato dopo Serve = %v", sess.served, sess.late)
 	}
 }

@@ -148,7 +148,7 @@ func TestReviewHookWithoutChanges(t *testing.T) {
 		t.Fatal("serve non doveva essere chiamato senza modifiche")
 		return "", nil
 	}
-	if err := runReview(context.Background(), dir, true, strings.NewReader("{}"), &out, &errOut, serve); err != nil {
+	if err := runReview(context.Background(), dir, true, strings.NewReader("{}"), &out, &errOut, fakeSession{serve}); err != nil {
 		t.Fatal(err)
 	}
 	if out.Len() != 0 {
@@ -176,7 +176,7 @@ func TestReviewWithoutHookSavesRound(t *testing.T) {
 		got = r.Components
 		return "approved", nil
 	}
-	if err := runReview(context.Background(), dir, false, strings.NewReader(""), &out, &bytes.Buffer{}, serve); err != nil {
+	if err := runReview(context.Background(), dir, false, strings.NewReader(""), &out, &bytes.Buffer{}, fakeSession{serve}); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "decisione: approved\n" {
@@ -204,3 +204,12 @@ func TestProjectDirPrefersClaudeProjectDir(t *testing.T) {
 		t.Fatalf("senza env: projectDir() = %q, %v; voglio %q", got, err, wd)
 	}
 }
+
+// fakeSession: sessione di prova senza pagina; serve è la decisione.
+type fakeSession struct {
+	serve func(*review.Round) (string, error)
+}
+
+func (f fakeSession) Progress(review.Event) {}
+
+func (f fakeSession) Serve(r *review.Round) (string, error) { return f.serve(r) }

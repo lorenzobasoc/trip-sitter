@@ -3,7 +3,6 @@ package web
 
 import (
 	"bytes"
-	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"html/template"
 	"maps"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -32,15 +30,10 @@ import (
 	"trip-sitter/internal/workspace"
 )
 
-// URL è la pagina della review; Serve ascolta su questo indirizzo.
-const URL = "http://127.0.0.1:18100/"
-
-const addr = "127.0.0.1:18100"
-
 // Previews: componente → [URL base, URL head] dell'anteprima.
 type Previews map[string][2]string
 
-//go:embed templates/fe.html templates/shell.html templates/page.html templates/change.html templates/recap.html templates/components.html
+//go:embed templates/fe.html templates/shell.html templates/page.html templates/change.html templates/recap.html templates/components.html templates/loading.html
 var templatesFS embed.FS
 
 //go:embed static
@@ -132,35 +125,6 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/visual", s.postVisual)
 	mux.HandleFunc("GET /api/visual", s.getVisual)
 	return mux
-}
-
-// Serve ascolta su 127.0.0.1:18100, attende la decisione dalla pagina e poi chiude il server.
-func Serve(ctx context.Context, stateDir string, r *review.Round, pv Previews) (string, error) {
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return "", fmt.Errorf("UI non disponibile su %s: %w", addr, err)
-	}
-	decided := make(chan string, 1)
-	s := newServer(stateDir, r, pv, decided)
-	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(ln) }()
-
-	var decision string
-	select {
-	case decision = <-decided:
-	case <-ctx.Done():
-		// Ctrl+C: un'approvazione ancora in attesa non deve più essere scritta dopo la chiusura.
-		s.abort()
-		select {
-		case decision = <-decided: // la decisione era già consegnata
-		default:
-			err = ctx.Err()
-		}
-	}
-	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(sctx)
-	return decision, err
 }
 
 type verdictView struct {

@@ -65,9 +65,31 @@ type Round struct {
 	ReviewerError string `json:"reviewer_error,omitempty"`
 }
 
+// Event è un passo del giro. Step: "base started", "replay", "head started", "reviewer".
+// Per "replay", Done e Total contano le richieste inviate sul lato in corso (Total = richieste del giro).
+type Event struct {
+	Step        string
+	Done, Total int
+	Err         string
+}
+
+// Progress riceve i passi del giro nell'ordine in cui partono.
+type Progress func(Event)
+
+func emit(p Progress, e Event) {
+	if p != nil {
+		p(e)
+	}
+}
+
 // Run esegue un giro su projectDir (stato in <projectDir>/.trip-sitter) senza salvarlo.
 // Se il giro tocca il backend: base due volte, head una volta; gli endpoint nuovi non passano dal confronto.
 func Run(ctx context.Context, projectDir string, cfg config.Config, env []string) (*Round, error) {
+	return RunProgress(ctx, projectDir, cfg, env, nil)
+}
+
+// RunProgress è Run che riporta i passi a p (nil per non riportarli).
+func RunProgress(ctx context.Context, projectDir string, cfg config.Config, env []string, p Progress) (*Round, error) {
 	projectDir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, err
@@ -103,7 +125,7 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 	}
 	r.Undeclared, r.IgnoredImports = dropImports(r.Undeclared)
 	if r.Area.BE {
-		if err := runBackend(ctx, projectDir, stateDir, cfg, env, hunks, r); err != nil {
+		if err := runBackend(ctx, projectDir, stateDir, cfg, env, hunks, r, p); err != nil {
 			return nil, err
 		}
 	}
@@ -144,6 +166,7 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 	if !cfg.Reviewer.Disabled {
 		in := reviewer.Input{Diff: diffText(hunks), Intents: r.Intents, Changes: r.Changes}
 		run := reviewer.ClaudeRunner(cfg.Reviewer.Command, projectDir)
+		emit(p, Event{Step: "reviewer"})
 		if r.Findings, r.Missed, err = reviewer.Review(ctx, run, in); err != nil {
 			r.Findings, r.Missed, r.ReviewerError = nil, nil, err.Error()
 		}
@@ -189,7 +212,8 @@ func diffText(hunks []intent.Hunk) string {
 }
 
 // runBackend riempie r con richieste, risposte e cambiamenti del backend.
-func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Config, env []string, hunks []intent.Hunk, r *Round) error {
+func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Config, env []string, hunks []intent.Hunk, r *Round, p Progress) error {
+	emit(p, Event{Step: "base started"})
 	stored, err := rules.Load(stateDir)
 	if err != nil {
 		return err
@@ -207,6 +231,9 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 		return err
 	}
 	reqs = append(reqs, extra...)
+	rctx := backend.WithReplayProgress(ctx, func(done int) {
+		emit(p, Event{Step: "replay", Done: min(done, len(reqs)), Total: len(reqs)})
+	})
 
 	logDir := filepath.Join(stateDir, "logs")
 	// Solo il lato head registra le righe eseguite: lo shim legge gli hunk da questo file.
@@ -215,15 +242,16 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 		return err
 	}
 	headEnv := append(slices.Clone(env), "TRIP_SITTER_LINES="+linesPath)
-	base1, baseOpenAPI, err := sideRun(ctx, cfg, backend.Base, base, reqs, env, logDir)
+	base1, baseOpenAPI, err := sideRun(rctx, cfg, backend.Base, base, reqs, env, logDir)
 	if err != nil {
 		return err
 	}
-	base2, _, err := sideRun(ctx, cfg, backend.Base, base, reqs, env, logDir)
+	base2, _, err := sideRun(rctx, cfg, backend.Base, base, reqs, env, logDir)
 	if err != nil {
 		return err
 	}
-	head, headOpenAPI, err := sideRun(ctx, cfg, backend.Head, projectDir, reqs, headEnv, logDir)
+	emit(p, Event{Step: "head started"})
+	head, headOpenAPI, err := sideRun(rctx, cfg, backend.Head, projectDir, reqs, headEnv, logDir)
 	if err != nil {
 		return err
 	}

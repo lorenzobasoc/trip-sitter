@@ -14,11 +14,17 @@ import (
 	"trip-sitter/internal/workspace"
 )
 
-// StopHook esegue un giro quando l'agente si ferma e attende la decisione di serve.
+// Session è la pagina di un giro: riceve i passi mentre il giro gira, poi la decisione dell'utente.
+type Session interface {
+	Progress(review.Event)
+	Serve(*review.Round) (string, error)
+}
+
+// StopHook esegue un giro quando l'agente si ferma e attende la decisione della sessione.
 // Nessun file cambiato: esce senza output. "approved": nessun output.
 // "sent_back": stdout {"decision":"block","reason":...} con i commenti aperti, poi li segna come inviati.
 // L'input del hook (stop_hook_active compreso) non cambia il giro: ogni Stop con modifiche ne apre uno nuovo.
-func StopHook(ctx context.Context, projectDir string, stdin io.Reader, stdout io.Writer, serve func(*review.Round) (string, error)) error {
+func StopHook(ctx context.Context, projectDir string, stdin io.Reader, stdout io.Writer, sess Session) error {
 	// Il revisore AI è un claude -p nello stesso progetto: il suo Stop non deve aprire un altro giro (ricorsione).
 	if os.Getenv("TRIP_SITTER_REVIEWER") == "1" {
 		return nil
@@ -37,7 +43,7 @@ func StopHook(ctx context.Context, projectDir string, stdin io.Reader, stdout io
 	if len(files) == 0 {
 		return nil
 	}
-	r, err := review.Run(ctx, projectDir, cfg, os.Environ())
+	r, err := review.RunProgress(ctx, projectDir, cfg, os.Environ(), sess.Progress)
 	if err != nil {
 		return err
 	}
@@ -45,7 +51,7 @@ func StopHook(ctx context.Context, projectDir string, stdin io.Reader, stdout io
 	if err := review.Save(stateDir, r); err != nil {
 		return err
 	}
-	decision, err := serve(r)
+	decision, err := sess.Serve(r)
 	if err != nil {
 		return err
 	}

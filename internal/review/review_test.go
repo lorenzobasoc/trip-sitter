@@ -297,3 +297,34 @@ func TestRevertUndoesOnlyTheGivenApprovals(t *testing.T) {
 		t.Fatalf("dopo Revert: approvate %v, refs %v; voluto solo k1 e r1", ok, refs)
 	}
 }
+
+func TestRunProgressEmitsStepsInOrder(t *testing.T) {
+	testutil.RequireDeps(t)
+	dir := testutil.NewSampleRepo(t)
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Backend.Port = freePort(t)
+	cfg.Reviewer.Disabled = true
+	var seq []string
+	var last Event
+	p := func(e Event) {
+		if len(seq) == 0 || seq[len(seq)-1] != e.Step {
+			seq = append(seq, e.Step)
+		}
+		if e.Step == "replay" {
+			last = e
+		}
+	}
+	r, err := RunProgress(context.Background(), dir, cfg, testutil.BackendEnv(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"base started", "replay", "head started", "replay"}; !slices.Equal(seq, want) {
+		t.Fatalf("passi = %v, voluti %v", seq, want)
+	}
+	if last.Total != len(r.Requests) || last.Done != last.Total {
+		t.Fatalf("ultimo replay = %+v, richieste %d", last, len(r.Requests))
+	}
+}

@@ -3,6 +3,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -22,6 +23,9 @@ import (
 	"trip-sitter/internal/rules"
 	"trip-sitter/internal/workspace"
 )
+
+// fixtureAddr: la review di prova non usa 18100 (il fixture del controller) né le anteprime 18122/18102.
+const fixtureAddr = "127.0.0.1:18120"
 
 // Pagine finte delle anteprime: il corpo sta in #root e lo script risponde a ts-snapshot come l'harness vero.
 const snapshotScript = `<script>window.addEventListener("message",function(e){if(e.data&&e.data.type==="ts-snapshot"){parent.postMessage({type:"ts-snapshot-result",id:e.data.id,html:document.getElementById("root").innerHTML},"*")}});</script>`
@@ -46,8 +50,8 @@ const (
 	dateFilterBody = `<label>From <input value="2026-03-01"></label>`
 )
 
-// TestManualServeFixture serve la review con dati realistici su 127.0.0.1:18100 finché non si fa Ctrl-C.
-// Le anteprime del componente Cart sono su 127.0.0.1:18101.
+// TestManualServeFixture serve la review con dati realistici su fixtureAddr finché non si fa Ctrl-C.
+// Le anteprime del componente Cart sono su 127.0.0.1:18122.
 // Esecuzione: go test -tags manual -run TestManualServeFixture -timeout 0 ./internal/web/
 func TestManualServeFixture(t *testing.T) {
 	pages := http.NewServeMux()
@@ -58,7 +62,7 @@ func TestManualServeFixture(t *testing.T) {
 	} {
 		pages.HandleFunc(route, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, fakePage(body)) })
 	}
-	pln, err := net.Listen("tcp", "127.0.0.1:18101")
+	pln, err := net.Listen("tcp", "127.0.0.1:18122")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,15 +204,27 @@ func TestManualServeFixture(t *testing.T) {
 
 	}
 
-	ln, err := net.Listen("tcp", addr)
+	if os.Getenv("TS_FIXTURE_LOADING") == "1" {
+		// Pagina di caricamento: base fatto, replay in corso a 62/118, il resto in attesa.
+		listenAddr = fixtureAddr
+		live, err := StartLive(context.Background(), stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println("Pagina di caricamento di prova su " + live.URL() + " (Ctrl-C per fermare)")
+		live.Progress(review.Event{Step: "base started"})
+		live.Progress(review.Event{Step: "replay", Done: 62, Total: 118})
+		<-make(chan struct{})
+	}
+	ln, err := net.Listen("tcp", fixtureAddr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fmt.Println("Review di prova su " + URL + " (Ctrl-C per fermare)")
+	fmt.Println("Review di prova su http://" + fixtureAddr + "/ (Ctrl-C per fermare)")
 	pv := Previews{
-		"Cart":       {"http://127.0.0.1:18101/base?x=1", "http://127.0.0.1:18101/head?x=1"},
-		"DateFilter": {"", "http://127.0.0.1:18101/datefilter-head?x=1"},
-		"TripList":   {"http://127.0.0.1:18101/triplist-base?x=1", "http://127.0.0.1:18101/triplist-head?x=1"},
+		"Cart":       {"http://127.0.0.1:18122/base?x=1", "http://127.0.0.1:18122/head?x=1"},
+		"DateFilter": {"", "http://127.0.0.1:18122/datefilter-head?x=1"},
+		"TripList":   {"http://127.0.0.1:18122/triplist-base?x=1", "http://127.0.0.1:18122/triplist-head?x=1"},
 	}
 	srv := &http.Server{Handler: Handler(stateDir, r, pv, make(chan string, 1)), ReadHeaderTimeout: 10 * time.Second}
 	t.Fatal(srv.Serve(ln))
