@@ -23,6 +23,25 @@ When you hand work on a FastAPI + React app to a coding agent, the diff tells yo
 
 Everything runs on your machine. Your code goes only to the Claude API your agent already uses.
 
+## The new review page
+
+> Design preview: these are mockups of the redesign now being built, not the page you get today. The mockup text is in Italian.
+
+<p align="center">
+  <img src=".github/assets/review-change.png" alt="Mockup: one change at a time, with its diff, the before and after behavior and the AI reviewer's note" width="900">
+  <br><sub>One change at a time: the code, what the app did before and after, and a single button to approve it.</sub>
+</p>
+
+<p align="center">
+  <img src=".github/assets/review-component.png" alt="Mockup: a React component before and after the agent's change, side by side, with a comment on the new element" width="900">
+  <br><sub>Components before and after, with comments pinned to the element.</sub>
+</p>
+
+<p align="center">
+  <img src=".github/assets/review-map.png" alt="Mockup: map of the endpoints marked as changed, new, removed or unchanged, with the path of one request" width="900">
+  <br><sub>Which endpoints changed, and where a request starts behaving differently.</sub>
+</p>
+
 ### Behavior, not just lines
 
 The same requests hit the base and the head backend, and the responses are compared field by field. Each difference gets a relevance, so a removed field is not buried under a reordered list.
