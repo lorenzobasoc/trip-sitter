@@ -21,8 +21,13 @@ type Card struct {
 	Active bool
 }
 
-// Label è l'etichetta dello stato con il glifo: mai solo colore.
-func (c Card) Label() string { return stateLabels[c.State] }
+// Label è l'etichetta dello stato con il glifo: mai solo colore. La card del Recap pronta dice READY.
+func (c Card) Label() string {
+	if c.N == 4 && c.State == "ok" {
+		return "✓ READY"
+	}
+	return stateLabels[c.State]
+}
 
 var stateLabels = map[string]string{
 	"ok":     "✓ OK",

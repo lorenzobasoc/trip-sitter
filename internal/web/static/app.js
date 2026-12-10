@@ -71,10 +71,10 @@ async function sendComposer(form) {
   if (ok) location.reload();
 }
 
-// toast mostra un avviso sopra la barra di decisione; label vuota vuol dire senza bottone.
-function toast(title, detail, label, onAction) {
+// toast mostra un avviso sopra la barra di decisione; label vuota vuol dire senza bottone; tone è ok (predefinito), info o error.
+function toast(title, detail, label, onAction, tone = "ok") {
   const el = document.createElement("div");
-  el.className = "toast";
+  el.className = `toast is-${tone}`;
   const text = document.createElement("div");
   const head = document.createElement("p");
   head.className = "toast-title";
@@ -98,7 +98,8 @@ function toast(title, detail, label, onAction) {
 
 // showDecided mostra l'approvazione con UNDO e poi segue l'esito: il server la consegna solo a finestra chiusa.
 function showDecided(seconds) {
-  const el = toast("Round approved", `The agent gets the decision in ${seconds} seconds.`, "UNDO APPROVAL", undoDecision);
+  const round = document.querySelector(".recap").dataset.round;
+  const el = toast(`✓ Round ${round} approved`, `The agent gets the decision in ${seconds} seconds.`, "UNDO APPROVAL", undoDecision);
   followDecision(el, seconds * 1000);
 }
 
@@ -132,12 +133,12 @@ function followDecision(el, ms) {
 function failed(decision, detail) {
   toast("! Could not send to the agent", detail, "RETRY", () => {
     decide(decision, false, document.querySelector('[data-action="decide"]'));
-  });
+  }, "error");
 }
 
 // decide manda la decisione del round, con il numero di round mostrato. approved senza aver guardato tutto chiede conferma (409 "unseen changes").
 async function decide(decision, approveUnseen, btn) {
-  const bar = document.querySelector(".decision-bar");
+  const bar = document.querySelector(".recap");
   btn.disabled = true;
   btn.setAttribute("aria-busy", "true");
   const res = await send("POST", "/api/decision", { round: Number(bar.dataset.round), decision, approve_unseen: approveUnseen });
@@ -182,7 +183,7 @@ function showDeleted() {
   const { id, text } = JSON.parse(raw);
   toast("Comment deleted", `“${text}”`, "RESTORE", async () => {
     if (await post(`/api/comments/${id}/restore`, {})) location.reload();
-  });
+  }, "info");
 }
 
 // saveEdit salva il testo modificato di un commento; in caso di errore il testo scritto resta.
@@ -293,7 +294,7 @@ document.addEventListener("submit", (e) => {
 });
 
 // Al caricamento: una decisione in attesa riparte dal toast dell'UNDO, un errore di consegna mostra RETRY, altrimenti il toast di un'eliminazione.
-const bar = document.querySelector(".decision-bar");
+const bar = document.querySelector(".recap");
 if (bar && bar.dataset.pendingSeconds !== "") showDecided(Number(bar.dataset.pendingSeconds));
 else if (bar && bar.dataset.error) failed("approved", bar.dataset.error);
 else if (document.querySelector(".toasts")) showDeleted();

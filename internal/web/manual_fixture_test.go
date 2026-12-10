@@ -140,30 +140,34 @@ func TestManualServeFixture(t *testing.T) {
 		},
 		SuggestedRules: []rules.Rule{{Endpoint: "GET /users", Path: "/*/last_seen", Action: "ignore"}},
 	}
-	if _, err := feedback.Add(stateDir, feedback.Comment{
-		Round:    r.N,
-		Target:   feedback.Target{Kind: "change", Ref: totalKey},
-		Text:     "Check the loyalty tier too, not only the subtotal.",
-		Evidence: map[string]any{"endpoint": "POST /cart/total", "base": "90.00", "head": "85.50"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := feedback.Add(stateDir, feedback.Comment{
-		Round:    r.N,
-		Target:   feedback.Target{Kind: "lines", Ref: "backend/app/pricing.py:21-22"},
-		Text:     "Use the customer's tier, not only the loyalty flag.",
-		Evidence: map[string]any{"file": "backend/app/pricing.py", "lines": "21-22", "intent_id": "loyalty-discount"},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// TS_FIXTURE_NOCOMMENTS=1 non aggiunge commenti: serve a fotografare il Recap senza commenti.
+	if os.Getenv("TS_FIXTURE_NOCOMMENTS") == "" {
+		if _, err := feedback.Add(stateDir, feedback.Comment{
+			Round:    r.N,
+			Target:   feedback.Target{Kind: "change", Ref: totalKey},
+			Text:     "Check the loyalty tier too, not only the subtotal.",
+			Evidence: map[string]any{"endpoint": "POST /cart/total", "base": "90.00", "head": "85.50"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := feedback.Add(stateDir, feedback.Comment{
+			Round:    r.N,
+			Target:   feedback.Target{Kind: "lines", Ref: "backend/app/pricing.py:21-22"},
+			Text:     "Use the customer's tier, not only the loyalty flag.",
+			Evidence: map[string]any{"file": "backend/app/pricing.py", "lines": "21-22", "intent_id": "loyalty-discount"},
+		}); err != nil {
+			t.Fatal(err)
+		}
 
-	if _, err := feedback.Add(stateDir, feedback.Comment{
-		Round:    r.N,
-		Target:   feedback.Target{Kind: "element", Ref: "Cart|pieno|head|button.pay"},
-		Text:     "The Pay button is too small on mobile.",
-		Evidence: map[string]any{"component": "Cart", "scenario": "pieno", "side": "head", "selector": "button.pay", "base_html": "(no matching element on base)", "head_html": `<button class="pay">Pay</button>`},
-	}); err != nil {
-		t.Fatal(err)
+		if _, err := feedback.Add(stateDir, feedback.Comment{
+			Round:    r.N,
+			Target:   feedback.Target{Kind: "element", Ref: "Cart|pieno|head|button.pay"},
+			Text:     "The Pay button is too small on mobile.",
+			Evidence: map[string]any{"component": "Cart", "scenario": "pieno", "side": "head", "selector": "button.pay", "base_html": "(no matching element on base)", "head_html": `<button class="pay">Pay</button>`},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
 	}
 
 	ln, err := net.Listen("tcp", addr)

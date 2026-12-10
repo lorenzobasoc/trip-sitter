@@ -980,8 +980,10 @@ body.app {
   color: var(--text);
 }
 
+.recap-centered .recap-title { text-align: center; }
+
 .recap-sub {
-  margin: 8px 0 0;
+  margin: 18px 0 0;
   font-size: 13px;
   color: var(--muted);
 }
@@ -989,10 +991,10 @@ body.app {
 .verdict-line {
   --v: var(--line);
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 14px;
-  margin: 20px 0 0;
+  margin: 18px 0 0;
   padding: 12px 16px;
   border: 1px solid var(--v);
   font-size: 12px;
@@ -1019,26 +1021,99 @@ body.app {
   color: var(--muted);
 }
 
-.all-good {
-  padding: 48px 24px;
-  text-align: center;
-  border-color: var(--ok);
+.verdict-line > span { flex: none; }
+.verdict-line > span:nth-child(3) { flex: 1; min-width: 0; }
+
+/* cornici del Recap: titolo in mono sul bordo, il colore dice il lato */
+.recap .frame {
+  margin-top: 18px;
+  padding: 30px 18px 18px;
+  border-width: 2px;
 }
 
-.all-good-mark {
+.recap .frame-title {
+  font: 700 12px/16px var(--mono);
+  text-transform: uppercase;
+  top: -8px;
+  left: 14px;
+}
+
+.block { border-color: var(--muted); }
+.recap .block > .frame-title { color: var(--text); }
+
+.recap .rules { border-color: var(--line); }
+.recap .rules > .frame-title { color: var(--muted); }
+
+.recap .empty-side { border: 2px dashed var(--line); }
+.recap .empty-side > .frame-title { color: var(--muted); }
+
+.empty-text {
   margin: 0;
-  font-size: 48px;
-  line-height: 1;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* senza commenti: un riquadro centrato con la sola decisione dentro */
+.recap .all-good {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  padding: 44px 40px 40px;
+  border: 3px solid var(--ok);
+  background: var(--panel-active);
+  text-align: center;
+}
+
+.recap .all-good > * { margin: 0; }
+
+.all-good-mark {
+  font: 56px/1 var(--pixel);
   color: var(--ok);
 }
 
 .all-good-title {
-  margin: 18px 0 0;
   font: 20px/1.4 var(--pixel);
   color: var(--ok);
 }
 
-.block { border-color: var(--muted); }
+.side-chips {
+  display: flex;
+  gap: 12px;
+}
+
+.chip {
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  font: 700 12px/1 var(--mono);
+  color: var(--muted);
+}
+
+.chip[data-done="true"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.all-good-summary {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.recap .approve-round {
+  height: auto;
+  padding: 24px 96px;
+  background: var(--accent);
+  color: var(--bg);
+  font: 22px/1 var(--pixel);
+}
+
+.all-good-undo {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.recap .payload { margin-top: 0; border-color: var(--line); }
+.recap .payload > .frame-title { color: var(--muted); }
 
 .comment-row { margin-top: 12px; }
 
@@ -1054,6 +1129,7 @@ body.app {
 .comment-where {
   flex: 0 0 170px;
   overflow-wrap: anywhere;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text);
 }
@@ -1061,6 +1137,7 @@ body.app {
 .comment-text {
   flex: 1;
   min-width: 0;
+  font-size: 13px;
   line-height: 1.4;
   overflow-wrap: anywhere;
   color: var(--text);
@@ -1069,7 +1146,7 @@ body.app {
 .comment-actions {
   flex: none;
   display: flex;
-  gap: 12px;
+  gap: 21px;
   font-size: 12px;
   color: var(--muted);
 }
@@ -1105,8 +1182,13 @@ body.app {
 .rule-name {
   margin: 0;
   overflow-wrap: anywhere;
+  font-size: 13px;
   color: var(--text);
 }
+
+.rule-row .btn { height: 34px; padding: 0 16px; font-size: 12px; }
+.rule-row .btn[data-action="accept-rule"] { border: 2px solid var(--ok); color: var(--ok); }
+.rule-row .btn[data-action="dismiss-rule"] { border: 1px solid var(--muted); color: var(--muted); }
 
 .rule-why {
   margin: 4px 0 0;
@@ -1118,20 +1200,22 @@ body.app {
   display: flex;
   align-items: center;
   gap: 14px;
-  margin: 24px 0 0;
+  margin: 18px 0 0;
   padding: 14px 16px;
   border: 1px dashed var(--review);
   color: var(--text);
 }
 
 .silent-glyph {
+  font-size: 16px;
   font-weight: 700;
   color: var(--review);
 }
 
-.silent-text { flex: 1; }
+.silent-text { flex: 1; font-size: 13px; }
 
 .silent-box a {
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   text-decoration: none;
@@ -1176,9 +1260,16 @@ body.app {
 .decision-bar .btn.primary { padding: 18px 34px; }
 
 .decision-bar .keep {
+  height: 49px;
+  padding: 0 24px;
+  border-width: 2px;
   border-color: var(--muted);
   color: var(--muted);
+  font-size: 13px;
 }
+
+.decision-prompt .prompt-text { font-size: 13px; }
+.decision-prompt .caret { margin-right: 16px; }
 
 .decision-bar .keep:hover {
   border-color: var(--title);
@@ -1198,11 +1289,16 @@ body.app {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 16px 18px;
-  border: 1px solid var(--ok);
+  gap: 20px;
+  padding: 20px;
+  border: 2px solid var(--ok);
   background: var(--panel);
 }
+
+.toast.is-info { border-color: var(--title); }
+.toast.is-info .toast-title { color: var(--title); }
+.toast.is-error { border-color: var(--bad); }
+.toast.is-error .toast-title { color: var(--bad); }
 
 .toast-title {
   margin: 0;
@@ -1212,15 +1308,15 @@ body.app {
 
 .toast-detail {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   overflow-wrap: anywhere;
   color: var(--text);
 }
 
 .confirm {
   width: min(560px, calc(100vw - 64px));
-  padding: 24px;
-  border: 1px solid var(--title);
+  padding: 20px;
+  border: 2px solid var(--title);
   background: var(--panel);
   color: var(--text);
 }
@@ -1234,14 +1330,14 @@ body.app {
 }
 
 .confirm-text {
-  margin: 10px 0 0;
+  margin: 6px 0 0;
   font-size: 13px;
 }
 
 .confirm-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 16px;
+  gap: 20px;
   margin-top: 22px;
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/feedback"
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/rules"
@@ -22,14 +23,24 @@ type recapData struct {
 	ReviewerError string       // il revisore non ha risposto: il giro va avanti, ma senza le sue segnalazioni
 	Rules         []rules.Rule // regole proposte: ACCEPT o NOT NOW
 	Unseen        unseenCount
-	Payload       string // feedback.Format dei commenti aperti: quello che riceve l'agente
-	CanApprove    bool   // nessun commento aperto: la decisione è APPROVE ROUND
-	Open          int    // commenti aperti: il conteggio di SEND BACK TO AGENT
-	KeepHref      string // KEEP REVIEWING e SHOW: la prima pagina con modifiche
-	UndoSeconds   int    // finestra di annullamento, per il toast
+	Payload       string     // feedback.Format dei commenti aperti: quello che riceve l'agente
+	CanApprove    bool       // nessun commento aperto: la decisione è APPROVE ROUND
+	Open          int        // commenti aperti: il conteggio di SEND BACK TO AGENT
+	KeepHref      string     // KEEP REVIEWING e SHOW: la prima pagina con modifiche
+	UndoSeconds   int        // finestra di annullamento, per il toast
+	Chips         []sideChip // senza commenti: BACKEND ✓ e FRONTEND — nel riquadro ALL GOOD
+	Summary       string     // senza commenti: "7 differences approved by you · 42/42 tests"
+	HasBackend    bool       // il lato ha modifiche: la sua riga vuota dice "no comments", non "no changes"
+	HasFrontend   bool
 	Pending       bool   // approvazione in attesa della fine della finestra: il toast dell'UNDO riparte da UndoLeft
 	UndoLeft      int    // secondi che restano per annullare
 	Failure       string // ultimo errore di consegna: la pagina lo mostra con RETRY
+}
+
+// sideChip è un lato nel riquadro ALL GOOD: Done quando ha modifiche e sono tutte approvate.
+type sideChip struct {
+	Label string
+	Done  bool
 }
 
 // commentRow è un commento nel Recap: dove è scritto, cosa dice, e la pagina dove tornare.
@@ -73,6 +84,14 @@ func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration) *reca
 		UndoSeconds:   int(undo / time.Second),
 	}
 	d.VerdictLine = verdictLine(d.Verdict, len(open))
+	be, fe := r.Area.BE, r.Area.FE
+	d.HasBackend, d.HasFrontend = be, fe
+	entries := 0
+	for _, g := range gs {
+		entries += len(g.Entries)
+	}
+	d.Chips = []sideChip{{"BACKEND", be && entries > 0 && d.Unseen == unseenCount{}}, {"FRONTEND", fe}}
+	d.Summary = summaryOf(r, gs)
 	for _, c := range open {
 		row := commentRow{ID: c.ID, Where: whereOf(r, c), Text: c.Text, Href: commentHref(gs, c)}
 		if c.Target.Kind == "element" {
@@ -82,6 +101,31 @@ func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration) *reca
 		}
 	}
 	return d
+}
+
+// summaryOf: "7 differences approved by you · 42/42 tests"; una parte senza dati non c'è.
+func summaryOf(r *review.Round, gs []group) string {
+	var parts []string
+	approved := 0
+	for _, g := range gs {
+		for _, e := range g.Entries {
+			if e.Kind == "change" && e.State == "approved" {
+				approved++
+			}
+		}
+	}
+	if approved > 0 {
+		parts = append(parts, counted(approved, "difference")+" approved by you")
+	}
+	passed, total := 0, 0
+	for _, t := range evidence.ParseTests(r.Commands) {
+		passed += t.Passed
+		total += t.Passed + t.Failed
+	}
+	if total > 0 {
+		parts = append(parts, fmt.Sprintf("%d/%d tests", passed, total))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func verdictOf(r *review.Round) verdictView {

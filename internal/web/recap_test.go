@@ -97,3 +97,62 @@ func TestRecapEscapesCommentText(t *testing.T) {
 		t.Fatalf("Payload cambiato: %q", p)
 	}
 }
+
+// Senza commenti il Recap ha un solo bottone primario, dentro il riquadro, e niente barra di decisione.
+func TestRecapNoCommentsOnePrimaryInsidePanel(t *testing.T) {
+	r, stateDir := testRound(t)
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/recap", "").Body.String()
+	if n := strings.Count(body, `btn primary`); n != 1 {
+		t.Fatalf("bottoni primari = %d, atteso 1", n)
+	}
+	for _, want := range []string{"approve-round", "ALL GOOD", "closes the round · you can undo for 10 seconds"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("il riquadro ALL GOOD non contiene %q", want)
+		}
+	}
+	if strings.Contains(body, "decision-bar") || strings.Contains(body, "KEEP REVIEWING") {
+		t.Fatal("senza commenti non deve esserci la barra di decisione")
+	}
+}
+
+// Il riquadro dice quante differenze hai approvato e i test passati; un lato senza modifiche è dato come tale.
+func TestRecapNoCommentsSummary(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Area.BE = true
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve = %d", rec.Code)
+	}
+	body := do(t, h, http.MethodGet, "/recap", "").Body.String()
+	if !strings.Contains(body, "1 difference approved by you") {
+		t.Fatal("il riquadro non riassume le differenze approvate")
+	}
+	if !strings.Contains(body, "FRONTEND —") {
+		t.Fatal("un lato senza modifiche non è segnato con —")
+	}
+}
+
+// Un lato vuoto dice se non ha modifiche o solo commenti, e il riquadro tratteggiato c'è solo con commenti aperti.
+func TestRecapEmptySideBlocks(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Area.BE = true
+	r.Area.FE = true
+	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "x"})
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/recap", "").Body.String()
+	if !strings.Contains(body, "no frontend comments") || strings.Contains(body, "no frontend changes in this round") {
+		t.Fatal("frontend con modifiche e senza commenti: la riga vuota non è quella giusta")
+	}
+	if !strings.Contains(body, "empty-side") {
+		t.Fatal("il lato senza commenti non ha il riquadro tratteggiato")
+	}
+}
+
+// La card del Recap pronta dice READY, le altre restano con la loro etichetta.
+func TestCardFourLabelReady(t *testing.T) {
+	if got := (Card{N: 4, State: "ok"}).Label(); got != "✓ READY" {
+		t.Fatalf("card 04 ok = %q", got)
+	}
+	if got := (Card{N: 2, State: "ok"}).Label(); got != "✓ OK" {
+		t.Fatalf("card 02 ok = %q", got)
+	}
+}

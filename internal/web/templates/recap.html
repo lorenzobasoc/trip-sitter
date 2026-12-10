@@ -1,23 +1,33 @@
 {{define "recap"}}<p class="error" role="alert" hidden></p>
-<section class="recap{{if .CanApprove}} recap-centered{{end}}">
+<section class="recap{{if .CanApprove}} recap-centered{{end}}" data-round="{{.Round}}" data-undo-seconds="{{.UndoSeconds}}" data-pending-seconds="{{if .Pending}}{{.UndoLeft}}{{end}}" data-error="{{.Failure}}">
   <div class="recap-main">
     <h1 class="recap-title">RECAP · ROUND {{.Round}}</h1>
-    <p class="recap-sub">{{if .CanApprove}}No comments. Approve the round to close it.{{else}}These are your comments. Click one to go back to where you wrote it.{{end}}</p>
+    {{if not .CanApprove}}<p class="recap-sub">These are your comments. Click one to go back to where you wrote it.</p>{{end}}
     <p class="verdict-line {{.Verdict.Class}}"><span class="verdict-tag">VERDICT</span><span class="verdict-state">{{.Verdict.Label}}</span><span>{{.VerdictLine}}</span><span class="verdict-note">PROVISIONAL</span></p>
     {{if .CanApprove}}<section class="frame all-good">
       <h2 class="frame-title">NO COMMENTS</h2>
       <p class="all-good-mark" aria-hidden="true">✓</p>
       <p class="all-good-title">ALL GOOD</p>
+      <p class="side-chips">{{range .Chips}}<span class="chip" data-done="{{.Done}}">{{.Label}} {{if .Done}}✓{{else}}—{{end}}</span>{{end}}</p>
+      {{with .Summary}}<p class="all-good-summary">{{.}}</p>{{end}}
+      <button type="button" class="btn primary approve-round" data-action="decide" data-decision="approved"{{if .Pending}} disabled{{end}}>APPROVE ROUND</button>
+      <p class="all-good-undo">closes the round · you can undo for {{.UndoSeconds}} seconds</p>
     </section>{{end}}
-    {{with .Backend}}<section class="frame block">
+    {{with .Backend}}<section class="frame block backend">
       <h2 class="frame-title">BACKEND · {{counted (len .) "comment"}}</h2>
       {{range .}}{{template "commentRow" .}}{{end}}
-    </section>{{end}}
-    {{with .Frontend}}<section class="frame block">
+    </section>{{else}}{{if not $.CanApprove}}<section class="frame empty-side">
+      <h2 class="frame-title">BACKEND</h2>
+      <p class="empty-text">{{if $.HasBackend}}no backend comments{{else}}no backend changes in this round{{end}}</p>
+    </section>{{end}}{{end}}
+    {{with .Frontend}}<section class="frame block frontend">
       <h2 class="frame-title">FRONTEND · {{counted (len .) "comment"}}</h2>
       {{range .}}{{template "commentRow" .}}{{end}}
-    </section>{{end}}
-    {{with .Rules}}<section class="frame block">
+    </section>{{else}}{{if not $.CanApprove}}<section class="frame empty-side">
+      <h2 class="frame-title">FRONTEND</h2>
+      <p class="empty-text">{{if $.HasFrontend}}no frontend comments{{else}}no frontend changes in this round{{end}}</p>
+    </section>{{end}}{{end}}
+    {{with .Rules}}<section class="frame rules">
       <h2 class="frame-title">PROPOSED RULES · {{len .}}</h2>
       {{range .}}<div class="rule-row" data-endpoint="{{.Endpoint}}" data-path="{{.Path}}">
         <div class="rule-text"><p class="rule-name">Ignore {{.Path}} in {{.Endpoint}}</p><p class="rule-why">hides that field from now on</p></div>
@@ -55,8 +65,8 @@
   </form>
 </div>{{end}}
 
-{{define "decision"}}<footer class="decision-bar" data-round="{{.Round}}" data-undo-seconds="{{.UndoSeconds}}" data-pending-seconds="{{if .Pending}}{{.UndoLeft}}{{end}}" data-error="{{.Failure}}">
+{{define "decision"}}{{if not .CanApprove}}<footer class="decision-bar">
   <p class="decision-prompt"><span class="caret">&gt;</span><span class="prompt-text">the agent is blocked, waiting for your decision</span><span class="cursor" aria-hidden="true"></span></p>
-  {{if not .CanApprove}}<a class="btn keep" href="{{.KeepHref}}">KEEP REVIEWING</a>{{end}}
-  {{if .CanApprove}}<button type="button" class="btn primary" data-action="decide" data-decision="approved"{{if .Pending}} disabled{{end}}>APPROVE ROUND</button>{{else}}<button type="button" class="btn primary" data-action="decide" data-decision="sent_back"{{if .Pending}} disabled{{end}}>SEND BACK TO AGENT ({{.Open}})</button>{{end}}
-</footer>{{end}}
+  <a class="btn keep" href="{{.KeepHref}}">KEEP REVIEWING</a>
+  <button type="button" class="btn primary" data-action="decide" data-decision="sent_back"{{if .Pending}} disabled{{end}}>SEND BACK TO AGENT ({{.Open}})</button>
+</footer>{{end}}{{end}}
