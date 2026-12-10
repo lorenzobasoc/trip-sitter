@@ -601,3 +601,5 @@ body.app {
   margin-left: 12px;
   color: var(--text);
 }
+
+.pipe-node .empty { font-size: 12px; line-height: 1.5; }
