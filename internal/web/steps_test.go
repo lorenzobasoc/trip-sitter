@@ -158,3 +158,11 @@ func TestTestsPageListsUntested(t *testing.T) {
 		}
 	}
 }
+
+func TestBackendCardNoneWithoutEntries(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true}}
+	c := backendCard(r, nil)
+	if c.State != "none" || c.Big != "0 changes" {
+		t.Fatalf("backendCard senza voci = %s %q, atteso none \"0 changes\"", c.State, c.Big)
+	}
+}

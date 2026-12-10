@@ -1,4 +1,4 @@
-// Pagina Changes: selezione delle righe (clic, shift+clic), composer per i commenti, approvazione del gruppo.
+// Pagine Changes e Recap: selezione delle righe, composer, approvazione del gruppo, decisione del round, commenti nel Recap.
 // Delegazione su document. Se una richiesta fallisce il messaggio del server va nel banner e il testo scritto resta.
 
 // anchor è la riga da cui parte lo shift+clic: { hunk, n }.
@@ -11,24 +11,33 @@ function showError(text) {
   box.hidden = false;
 }
 
-// post invia il JSON; a successo restituisce true, altrimenti mostra il messaggio del server e restituisce false.
-async function post(url, body) {
-  let res;
+// send invia una richiesta (JSON se c'è un body); restituisce la risposta, o null se la rete non risponde.
+async function send(method, url, body) {
   try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+    return await fetch(url, {
+      method,
+      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (err) {
     showError(`Action failed: ${err.message}`);
-    return false;
+    return null;
   }
+}
+
+// check dice se la risposta è ok; altrimenti mostra il messaggio del server e restituisce false.
+async function check(res) {
+  if (res === null) return false;
   if (!res.ok) {
     showError(`Action failed (${res.status}): ${(await res.text()).trim()}`);
     return false;
   }
   return true;
+}
+
+// post invia il JSON; a successo restituisce true, altrimenti mostra il messaggio del server e restituisce false.
+async function post(url, body) {
+  return check(await send("POST", url, body));
 }
 
 // selectLine evidenzia l'intervallo delle righe + e apre il composer dopo l'ultima riga scelta.
@@ -60,6 +69,111 @@ async function sendComposer(form) {
   });
   btn.disabled = false;
   if (ok) location.reload();
+}
+
+// toast mostra un avviso sopra la barra di decisione; label vuota vuol dire senza bottone.
+function toast(title, detail, label, onAction) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  const text = document.createElement("div");
+  const head = document.createElement("p");
+  head.className = "toast-title";
+  head.textContent = title;
+  const info = document.createElement("p");
+  info.className = "toast-detail";
+  info.textContent = detail;
+  text.append(head, info);
+  el.append(text);
+  if (label) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.textContent = label;
+    btn.addEventListener("click", onAction);
+    el.append(btn);
+  }
+  document.querySelector(".toasts").replaceChildren(el);
+  return el;
+}
+
+// showDecided mostra l'approvazione con UNDO; allo scadere della finestra il server consegna la decisione.
+function showDecided() {
+  const seconds = Number(document.querySelector(".decision-bar").dataset.undoSeconds);
+  const el = toast("Round approved", `The agent gets the decision in ${seconds} seconds.`, "UNDO APPROVAL", undoDecision);
+  setTimeout(() => {
+    el.querySelector(".toast-detail").textContent = "The agent has the decision.";
+    el.querySelector("button").disabled = true;
+  }, seconds * 1000);
+}
+
+// decide manda la decisione del round. approved senza aver guardato tutto chiede conferma (409 "unseen changes").
+async function decide(decision, approveUnseen, btn) {
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  const res = await send("POST", "/api/decision", { decision, approve_unseen: approveUnseen });
+  const text = res ? (await res.text()).trim() : "";
+  if (res && res.ok) {
+    if (decision === "approved") {
+      showDecided();
+    } else {
+      toast("Sent back to the agent", "The agent gets your comments.", "", null);
+    }
+    return;
+  }
+  btn.disabled = false;
+  btn.removeAttribute("aria-busy");
+  if (res && res.status === 409 && text === "unseen changes") {
+    document.querySelector("dialog.confirm").showModal();
+  } else if (res) {
+    showError(`Action failed (${res.status}): ${text}`);
+  }
+}
+
+// undoDecision annulla l'approvazione entro la finestra; a successo la pagina torna com'era, con la decisione da prendere.
+async function undoDecision() {
+  if (await post("/api/decision/undo")) location.reload();
+}
+
+// deleteComment elimina il commento; il toast con RESTORE sopravvive al ricaricamento grazie a sessionStorage.
+async function deleteComment(row) {
+  const id = row.dataset.id;
+  const text = row.querySelector(".comment-text").textContent;
+  if (await check(await send("DELETE", `/api/comments/${id}`))) {
+    sessionStorage.setItem("toast", JSON.stringify({ id, text }));
+    location.reload();
+  }
+}
+
+// showDeleted mostra il toast di un'eliminazione appena fatta, se c'è.
+function showDeleted() {
+  const raw = sessionStorage.getItem("toast");
+  if (!raw) return;
+  sessionStorage.removeItem("toast");
+  const { id, text } = JSON.parse(raw);
+  toast("Comment deleted", `“${text}”`, "RESTORE", async () => {
+    if (await post(`/api/comments/${id}/restore`)) location.reload();
+  });
+}
+
+// saveEdit salva il testo modificato di un commento; in caso di errore il testo scritto resta.
+async function saveEdit(form) {
+  const btn = form.querySelector('button[type="submit"]');
+  btn.disabled = true;
+  const ok = await post(`/api/comments/${form.closest(".comment-row").dataset.id}`, { text: form.elements.text.value });
+  btn.disabled = false;
+  if (ok) location.reload();
+}
+
+// dropRule toglie una regola dalla lista; se era l'ultima, la sezione va via.
+function dropRule(row) {
+  const section = row.closest("section");
+  const left = section.querySelectorAll(".rule-row").length - 1;
+  row.remove();
+  if (left === 0) {
+    section.remove();
+  } else {
+    section.querySelector(".frame-title").textContent = `PROPOSED RULES · ${left}`;
+  }
 }
 
 document.addEventListener("click", async (e) => {
@@ -96,12 +210,56 @@ document.addEventListener("click", async (e) => {
       btn.removeAttribute("aria-busy");
       break;
     }
+    case "decide":
+      await decide(btn.dataset.decision, false, btn);
+      break;
+    case "cancel-approve":
+      document.querySelector("dialog.confirm").close();
+      break;
+    case "approve-anyway":
+      document.querySelector("dialog.confirm").close();
+      await decide("approved", true, document.querySelector('[data-action="decide"][data-decision="approved"]'));
+      break;
+    case "edit-comment": {
+      const row = btn.closest(".comment-row");
+      row.querySelector(".comment-line").hidden = true;
+      const form = row.querySelector(".comment-edit");
+      form.hidden = false;
+      form.elements.text.focus();
+      break;
+    }
+    case "cancel-edit": {
+      const row = btn.closest(".comment-row");
+      row.querySelector(".comment-edit").hidden = true;
+      row.querySelector(".comment-line").hidden = false;
+      break;
+    }
+    case "delete-comment":
+      await deleteComment(btn.closest(".comment-row"));
+      break;
+    case "accept-rule": {
+      const row = btn.closest(".rule-row");
+      btn.disabled = true;
+      if (await post("/api/rules", { endpoint: row.dataset.endpoint, path: row.dataset.path })) location.reload();
+      else btn.disabled = false;
+      break;
+    }
+    case "dismiss-rule":
+      dropRule(btn.closest(".rule-row"));
+      break;
   }
 });
 
 document.addEventListener("submit", (e) => {
   const form = e.target;
+  if (form.matches(".comment-edit")) {
+    e.preventDefault();
+    saveEdit(form);
+    return;
+  }
   if (!form.dataset.kind) return;
   e.preventDefault();
   sendComposer(form);
 });
+
+if (document.querySelector(".toasts")) showDeleted();

@@ -491,6 +491,24 @@ func ApproveRefs(stateDir string, refs []string) error {
 	return writeJSON(refsPath(stateDir), all)
 }
 
+// Revert toglie da approved.json le Key e da approved-refs.json le ref date: l'annullamento di un'approvazione.
+func Revert(stateDir string, keys, refs []string) error {
+	apps, err := Approvals(stateDir)
+	if err != nil {
+		return err
+	}
+	apps = slices.DeleteFunc(apps, func(a model.Approval) bool { return slices.Contains(keys, a.Key) })
+	if err := writeJSON(approvedPath(stateDir), apps); err != nil {
+		return err
+	}
+	all, err := ApprovedRefs(stateDir)
+	if err != nil {
+		return err
+	}
+	all = slices.DeleteFunc(all, func(ref string) bool { return slices.Contains(refs, ref) })
+	return writeJSON(refsPath(stateDir), all)
+}
+
 func writeJSON(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err

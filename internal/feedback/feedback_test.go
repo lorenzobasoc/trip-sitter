@@ -1,6 +1,7 @@
 package feedback
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -49,5 +50,58 @@ func TestFormatContainsEvidence(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("Format non contiene %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestRemoveHidesFromOpen(t *testing.T) {
+	dir := t.TempDir()
+	a, _ := Add(dir, Comment{Round: 1, Target: Target{Kind: "intent", Ref: "x"}, Text: "uno"})
+	if err := Remove(dir, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	open, err := Open(dir)
+	if err != nil || len(open) != 0 {
+		t.Fatalf("dopo Remove: Open = %+v, %v; voluto nessun commento", open, err)
+	}
+}
+
+func TestRestoreBringsBack(t *testing.T) {
+	dir := t.TempDir()
+	a, _ := Add(dir, Comment{Round: 1, Target: Target{Kind: "intent", Ref: "x"}, Text: "uno"})
+	_ = Remove(dir, a.ID)
+	if err := Restore(dir, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	open, err := Open(dir)
+	if err != nil || len(open) != 1 || open[0].ID != a.ID {
+		t.Fatalf("dopo Restore: Open = %+v, %v; voluto %s", open, err, a.ID)
+	}
+}
+
+func TestRemoveKeepsIDsUnique(t *testing.T) {
+	dir := t.TempDir()
+	a, _ := Add(dir, Comment{Round: 1, Target: Target{Kind: "intent", Ref: "x"}, Text: "uno"})
+	_ = Remove(dir, a.ID)
+	b, err := Add(dir, Comment{Round: 1, Target: Target{Kind: "intent", Ref: "x"}, Text: "due"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.ID == a.ID {
+		t.Fatalf("ID %s riusato dopo Remove", b.ID)
+	}
+}
+
+func TestEdit(t *testing.T) {
+	dir := t.TempDir()
+	a, _ := Add(dir, Comment{Round: 1, Target: Target{Kind: "intent", Ref: "x"}, Text: "uno"})
+	if err := Edit(dir, a.ID, "nuovo testo"); err != nil {
+		t.Fatal(err)
+	}
+	open, _ := Open(dir)
+	if len(open) != 1 || open[0].Text != "nuovo testo" {
+		t.Fatalf("dopo Edit: %+v; voluto il testo nuovo", open)
+	}
+	if err := Edit(dir, "c999", "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Edit di un ID inesistente = %v, atteso ErrNotFound", err)
 	}
 }

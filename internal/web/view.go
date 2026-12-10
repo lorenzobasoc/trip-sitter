@@ -1,18 +1,15 @@
 package web
 
 import (
-	"cmp"
 	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
 
-	"trip-sitter/internal/diff"
 	"trip-sitter/internal/feedback"
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
-	"trip-sitter/internal/rules"
 )
 
 // entry è una voce della guida: una differenza, una segnalazione, un hunk non dichiarato o un endpoint non testato.
@@ -39,13 +36,6 @@ type group struct {
 	Intent  *intent.Intent // nil per Undeclared / Not linked
 	Hunks   []intent.Hunk  // righe rivendicate dall'intento
 	Entries []entry
-	Rules   []ruleView // regole proposte agganciate al margine del gruppo
-}
-
-// ruleView è una regola proposta e la voce change a cui sta nel margine.
-type ruleView struct {
-	rules.Rule
-	Key string
 }
 
 // valueLines mostra i valori di calls e queries una voce per riga; se il JSON non si legge, resta com'è.
@@ -73,46 +63,6 @@ func valueLines(kind, v string) string {
 		}
 	}
 	return v
-}
-
-// OpenCount: voci ancora aperte del gruppo, per la nav.
-func (g group) OpenCount() int {
-	n := 0
-	for _, e := range g.Entries {
-		if e.State == "open" {
-			n++
-		}
-	}
-	return n
-}
-
-// placeRules aggancia ogni regola al margine del gruppo della prima change (in ordine di round) con stesso endpoint e path;
-// restituisce quelle senza una change da cui agganciarsi.
-func placeRules(gs []group, changes []model.Change, rs []rules.Rule) []rules.Rule {
-	var rest []rules.Rule
-	for _, rule := range rs {
-		if !placeRule(gs, changes, rule) {
-			rest = append(rest, rule)
-		}
-	}
-	return rest
-}
-
-func placeRule(gs []group, changes []model.Change, rule rules.Rule) bool {
-	for _, c := range changes {
-		if c.Endpoint != rule.Endpoint || diff.NormalizePath(c.Path) != rule.Path {
-			continue
-		}
-		for i := range gs {
-			for _, e := range gs[i].Entries {
-				if e.Kind == "change" && e.Ref == c.Key {
-					gs[i].Rules = append(gs[i].Rules, ruleView{Rule: rule, Key: e.Key})
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // buildGroups mette ogni voce nel gruppo dell'intento che la rivendica; gli intenti restano anche se vuoti.
@@ -262,34 +212,6 @@ func commented(e entry, open []feedback.Comment) bool {
 func linesIn(ref string, h intent.Hunk) bool {
 	file, start, end, ok := parseLinesRef(ref)
 	return ok && file == h.File && start >= h.Start && end <= h.End
-}
-
-// blockingEntries elenca le voci bloccanti: change alte, segnalazioni, hunk non dichiarati, change medie, endpoint non testati.
-func blockingEntries(groups []group) []entry {
-	var out []entry
-	for _, g := range groups {
-		for _, e := range g.Entries {
-			if e.Blocking {
-				out = append(out, e)
-			}
-		}
-	}
-	slices.SortStableFunc(out, func(a, b entry) int { return cmp.Compare(blockRank(a), blockRank(b)) })
-	return out
-}
-
-func blockRank(e entry) int {
-	switch {
-	case e.Kind == "change" && e.Change.Relevance == "high":
-		return 0
-	case e.Kind == "finding":
-		return 1
-	case e.Kind == "undeclared":
-		return 2
-	case e.Kind == "change":
-		return 3
-	}
-	return 4
 }
 
 // covers: un hunk contiene la riga file:line (Start e End inclusi).

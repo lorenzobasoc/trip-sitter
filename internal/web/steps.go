@@ -101,25 +101,34 @@ func testCard(runs []evidence.TestRun) Card {
 	return c
 }
 
-// backendCard: fail se il lato after non risponde o ha uno status ≥ 500 non approvato; review se restano gruppi aperti.
+// backendCard: fail se il lato after non risponde o ha uno status ≥ 500 non approvato; none se nessun gruppo ha voci;
+// review se restano gruppi aperti.
 func backendCard(r *review.Round, open []feedback.Comment) Card {
 	be, _ := sidesOf(r)
 	if !be {
 		return Card{N: 2, Title: "BACKEND", State: "none", Big: "0 changes"}
 	}
 	c := Card{N: 2, Title: "BACKEND", Href: "/backend"}
-	n := openGroups(pageGroups(r, open))
+	gs := pageGroups(r, open)
+	n := openGroups(gs)
 	switch {
 	case headDown(r):
 		c.State, c.Big = "fail", "after down"
 	case newServerError(r):
 		c.State, c.Big = "fail", "after 5xx"
+	case !hasEntries(gs):
+		c.State, c.Big = "none", "0 changes"
 	case n > 0:
 		c.State, c.Big = "review", counted(n, "change")
 	default:
 		c.State, c.Big = "ok", "approved"
 	}
 	return c
+}
+
+// hasEntries: almeno un gruppo ha una voce, approvata o no.
+func hasEntries(gs []group) bool {
+	return slices.ContainsFunc(gs, func(g group) bool { return len(g.Entries) > 0 })
 }
 
 // frontendCard: review se ci sono componenti toccati, o se il frontend è cambiato senza componenti da contare.

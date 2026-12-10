@@ -1,0 +1,203 @@
+package web
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"trip-sitter/internal/feedback"
+	"trip-sitter/internal/review"
+	"trip-sitter/internal/rules"
+)
+
+// recapData è il corpo della pagina Recap: l'unica decisione del round.
+type recapData struct {
+	Round       int
+	Verdict     verdictView
+	VerdictLine string // commenti da inviare, poi le ragioni del verdetto
+	Backend     []commentRow
+	Frontend    []commentRow
+	Rules       []rules.Rule // regole proposte: ACCEPT o NOT NOW
+	Unseen      unseenCount
+	Payload     string // feedback.Format dei commenti aperti: quello che riceve l'agente
+	CanApprove  bool   // nessun commento aperto: la decisione è APPROVE ROUND
+	Open        int    // commenti aperti: il conteggio di SEND BACK TO AGENT
+	KeepHref    string // KEEP REVIEWING e SHOW: la prima pagina con modifiche
+	UndoSeconds int    // finestra di annullamento, per il toast
+}
+
+// commentRow è un commento nel Recap: dove è scritto, cosa dice, e la pagina dove tornare.
+type commentRow struct{ ID, Where, Text, Href string }
+
+// unseenCount sono le voci aperte che l'utente non ha ancora guardato: Changes sono le differenze, Findings i problemi.
+type unseenCount struct{ Changes, Findings int }
+
+// recap è la pagina Recap: commenti per lato, verdetto provvisorio, regole proposte e la decisione.
+func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	open, err := feedback.Open(s.stateDir)
+	if err != nil {
+		s.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	rd := recapOf(s.r, open, s.undoWindow)
+	s.mu.Unlock()
+	s.page(w, "Recap", 4, Heading{}, pageBody{Recap: rd})
+}
+
+// recapOf costruisce il Recap dai commenti aperti; il chiamante tiene s.mu.
+func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration) *recapData {
+	gs := pageGroups(r, open)
+	d := &recapData{
+		Round:       r.N,
+		Verdict:     verdictOf(r),
+		Rules:       r.SuggestedRules,
+		Unseen:      unseenOf(gs),
+		Payload:     feedback.Format(open),
+		CanApprove:  len(open) == 0,
+		Open:        len(open),
+		KeepHref:    keepHref(r),
+		UndoSeconds: int(undo / time.Second),
+	}
+	d.VerdictLine = verdictLine(d.Verdict, len(open))
+	for _, c := range open {
+		row := commentRow{ID: c.ID, Where: whereOf(r, c), Text: c.Text, Href: commentHref(gs, c)}
+		if c.Target.Kind == "element" {
+			d.Frontend = append(d.Frontend, row)
+		} else {
+			d.Backend = append(d.Backend, row)
+		}
+	}
+	return d
+}
+
+func verdictOf(r *review.Round) verdictView {
+	v := review.ComputeVerdict(r)
+	st := verdictStyles[v.Level]
+	return verdictView{Verdict: v, Label: st.Label, Class: st.Class}
+}
+
+// verdictLine: "2 comments to send · 1 untested endpoint"; senza nulla da dire, "no open differences".
+func verdictLine(v verdictView, open int) string {
+	var parts []string
+	if open > 0 {
+		parts = append(parts, counted(open, "comment")+" to send")
+	}
+	parts = append(parts, v.Reasons...)
+	if len(parts) == 0 {
+		return "no open differences"
+	}
+	return strings.Join(parts, " · ")
+}
+
+// keepHref è la prima pagina con modifiche: backend prima, come la root.
+func keepHref(r *review.Round) string {
+	if r.Area.BE {
+		return "/backend"
+	}
+	return "/frontend"
+}
+
+// whereOf dice dove è scritto il commento: endpoint, intento, file:riga, componente · selettore, o il riferimento.
+func whereOf(r *review.Round, c feedback.Comment) string {
+	ref := c.Target.Ref
+	switch c.Target.Kind {
+	case "change":
+		for _, ch := range r.Changes {
+			if ch.Key == ref {
+				return ch.Endpoint
+			}
+		}
+	case "intent":
+		for i, in := range r.Intents {
+			if in.ID == ref {
+				return intentLetter(i) + " · " + in.Title
+			}
+		}
+	case "finding":
+		for _, f := range r.Findings {
+			if f.ID == ref {
+				return fmt.Sprintf("%s:%d", f.File, f.Line)
+			}
+		}
+	case "element":
+		if parts := strings.SplitN(ref, "|", 4); len(parts) == 4 {
+			return parts[0] + " · " + parts[3]
+		}
+	}
+	return ref
+}
+
+// commentHref è la pagina dove il commento è stato scritto: il gruppo della modifica, o la pagina del componente.
+func commentHref(gs []group, c feedback.Comment) string {
+	switch c.Target.Kind {
+	case "element":
+		if parts := strings.SplitN(c.Target.Ref, "|", 3); len(parts) >= 2 {
+			return "/fe/" + url.PathEscape(parts[0]) + "?scenario=" + url.QueryEscape(parts[1])
+		}
+		return "/frontend"
+	case "intent":
+		for i, g := range gs {
+			if g.Intent != nil && g.Intent.ID == c.Target.Ref {
+				return changeHref(i)
+			}
+		}
+	}
+	for i, g := range gs {
+		for _, e := range g.Entries {
+			if commented(e, []feedback.Comment{c}) {
+				return changeHref(i)
+			}
+		}
+	}
+	return "/backend"
+}
+
+// unseenOf conta le voci aperte di tutti i gruppi: le segnalazioni a parte, il resto sono differenze.
+func unseenOf(gs []group) unseenCount {
+	var u unseenCount
+	for _, g := range gs {
+		for _, e := range g.Entries {
+			switch {
+			case e.State == "approved":
+			case e.Kind == "finding":
+				u.Findings++
+			default:
+				u.Changes++
+			}
+		}
+	}
+	return u
+}
+
+// openEntries elenca le voci aperte di tutti i gruppi: le Key delle change e le ref delle altre.
+func openEntries(gs []group) (keys, refs []string) {
+	for _, g := range gs {
+		for _, e := range g.Entries {
+			if e.State == "approved" {
+				continue
+			}
+			if e.Kind == "change" {
+				keys = append(keys, e.Ref)
+			} else {
+				refs = append(refs, e.Approval)
+			}
+		}
+	}
+	return keys, refs
+}
+
+// unseenText: "5 differences and 1 problem", "" se non c'è niente da guardare.
+func unseenText(u unseenCount) string {
+	var parts []string
+	if u.Changes > 0 {
+		parts = append(parts, counted(u.Changes, "difference"))
+	}
+	if u.Findings > 0 {
+		parts = append(parts, counted(u.Findings, "problem"))
+	}
+	return strings.Join(parts, " and ")
+}

@@ -8,7 +8,6 @@ import (
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/reviewer"
-	"trip-sitter/internal/rules"
 )
 
 // groupsOf costruisce le viste come index (una changeView e una findingView per voce) e le raggruppa.
@@ -164,43 +163,6 @@ func TestGroupKeysSequential(t *testing.T) {
 	}
 	if x := keysOf(groupAt(gs, "X").Entries); !slices.Equal(x, []string{"X1", "X2"}) {
 		t.Fatalf("chiavi X = %v", x)
-	}
-}
-
-func TestBlockingOrder(t *testing.T) {
-	r := &review.Round{
-		Intents:  []intent.Intent{{ID: "a"}},
-		ByIntent: map[string][]intent.Hunk{"a": {{File: "backend/pricing.py", Start: 3, End: 4}}},
-		Changes: []model.Change{
-			{Key: "m", Relevance: "medium", Intents: []string{"a"}},
-			{Key: "h", Relevance: "high", Intents: []string{"a"}},
-		},
-		Findings:   []reviewer.Finding{{ID: "f1", File: "backend/pricing.py", Line: 3, Status: "confirmed", ConfirmedBy: []string{"h"}}},
-		Undeclared: []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12}},
-		Untested:   []string{"GET /old"},
-	}
-	got := keysOf(blockingEntries(groupsOf(r)))
-	if want := []string{"A2", "A3", "X1", "A1", "Y1"}; !slices.Equal(got, want) {
-		t.Fatalf("ordine bloccanti = %v, atteso %v", got, want)
-	}
-}
-
-func TestPlaceRulesByFirstChange(t *testing.T) {
-	r := &review.Round{
-		Intents: []intent.Intent{{ID: "a"}, {ID: "b"}},
-		Changes: []model.Change{
-			{Key: "k1", Endpoint: "GET /users", Path: "/0/last_seen", Relevance: "low", Intents: []string{"b"}},
-			{Key: "k2", Endpoint: "GET /users", Path: "/1/last_seen", Relevance: "low", Intents: []string{"a"}},
-		},
-	}
-	gs := groupsOf(r)
-	rest := placeRules(gs, r.Changes, []rules.Rule{{Endpoint: "GET /users", Path: "/*/last_seen"}, {Endpoint: "GET /x", Path: "/y"}})
-	a, b := groupAt(gs, "A"), groupAt(gs, "B")
-	if len(b.Rules) != 1 || b.Rules[0].Key != "B1" || len(a.Rules) != 0 {
-		t.Fatalf("regola agganciata a %+v, atteso al margine di B1", gs)
-	}
-	if len(rest) != 1 || rest[0].Endpoint != "GET /x" {
-		t.Fatalf("regole senza change = %+v, atteso solo GET /x", rest)
 	}
 }
 

@@ -1,0 +1,61 @@
+{{define "recap"}}<p class="error" role="alert" hidden></p>
+<section class="recap{{if .CanApprove}} recap-centered{{end}}">
+  <div class="recap-main">
+    <h1 class="recap-title">RECAP · ROUND {{.Round}}</h1>
+    <p class="recap-sub">{{if .CanApprove}}No comments. Approve the round to close it.{{else}}These are your comments. Click one to go back to where you wrote it.{{end}}</p>
+    <p class="verdict-line {{.Verdict.Class}}"><span class="verdict-tag">VERDICT</span><span class="verdict-state">{{.Verdict.Label}}</span><span>{{.VerdictLine}}</span><span class="verdict-note">PROVISIONAL</span></p>
+    {{if .CanApprove}}<section class="frame all-good">
+      <h2 class="frame-title">NO COMMENTS</h2>
+      <p class="all-good-mark" aria-hidden="true">✓</p>
+      <p class="all-good-title">ALL GOOD</p>
+    </section>{{end}}
+    {{with .Backend}}<section class="frame block">
+      <h2 class="frame-title">BACKEND · {{counted (len .) "comment"}}</h2>
+      {{range .}}{{template "commentRow" .}}{{end}}
+    </section>{{end}}
+    {{with .Frontend}}<section class="frame block">
+      <h2 class="frame-title">FRONTEND · {{counted (len .) "comment"}}</h2>
+      {{range .}}{{template "commentRow" .}}{{end}}
+    </section>{{end}}
+    {{with .Rules}}<section class="frame block">
+      <h2 class="frame-title">PROPOSED RULES · {{len .}}</h2>
+      {{range .}}<div class="rule-row" data-endpoint="{{.Endpoint}}" data-path="{{.Path}}">
+        <div class="rule-text"><p class="rule-name">Ignore {{.Path}} in {{.Endpoint}}</p><p class="rule-why">hides that field from now on</p></div>
+        <button type="button" class="btn" data-action="accept-rule">ACCEPT</button>
+        <button type="button" class="btn" data-action="dismiss-rule">NOT NOW</button>
+      </div>{{end}}
+    </section>{{end}}
+    {{with unseenText .Unseen}}<p class="silent-box"><span class="silent-glyph" aria-hidden="true">!</span><span class="silent-text">{{.}} you haven't opened stay to review</span><a href="{{$.KeepHref}}">SHOW ▸</a></p>{{end}}
+  </div>
+  {{if not .CanApprove}}<aside class="frame payload">
+    <h2 class="frame-title">WHAT THE AGENT GETS</h2>
+    <pre class="payload-text">{{if .Payload}}{{.Payload}}{{else}}nothing to send{{end}}</pre>
+  </aside>{{end}}
+</section>
+<div class="toasts" aria-live="polite"></div>
+<dialog class="confirm" aria-labelledby="confirm-title">
+  <p class="confirm-title" id="confirm-title">Approve round {{.Round}}?</p>
+  <p class="confirm-text">You haven't seen {{unseenText .Unseen}} yet. If you approve now they count as approved.</p>
+  <div class="confirm-actions">
+    <button type="button" class="btn" data-action="cancel-approve">CANCEL</button>
+    <button type="button" class="btn approve-anyway" data-action="approve-anyway">APPROVE ANYWAY</button>
+  </div>
+</dialog>{{end}}
+
+{{define "commentRow"}}<div class="comment-row" data-id="{{.ID}}">
+  <div class="comment-line">
+    <span class="comment-where">{{.Where}}</span>
+    <span class="comment-text">{{.Text}}</span>
+    <span class="comment-actions"><a href="{{.Href}}">go ▸</a> <button type="button" class="link" data-action="edit-comment">edit</button> <button type="button" class="link" data-action="delete-comment">delete</button></span>
+  </div>
+  <form class="composer comment-edit" hidden>
+    <textarea name="text" required>{{.Text}}</textarea>
+    <div class="composer-actions"><button type="submit" class="btn">SAVE COMMENT</button><button type="button" class="btn" data-action="cancel-edit">CANCEL</button></div>
+  </form>
+</div>{{end}}
+
+{{define "decision"}}<footer class="decision-bar" data-undo-seconds="{{.UndoSeconds}}">
+  <p class="decision-prompt"><span class="caret">&gt;</span><span class="prompt-text">the agent is blocked, waiting for your decision</span><span class="cursor" aria-hidden="true"></span></p>
+  {{if not .CanApprove}}<a class="btn keep" href="{{.KeepHref}}">KEEP REVIEWING</a>{{end}}
+  {{if .CanApprove}}<button type="button" class="btn primary" data-action="decide" data-decision="approved">APPROVE ROUND</button>{{else}}<button type="button" class="btn primary" data-action="decide" data-decision="sent_back">SEND BACK TO AGENT ({{.Open}})</button>{{end}}
+</footer>{{end}}

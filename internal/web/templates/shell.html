@@ -20,8 +20,9 @@
 {{with .Tests}}{{template "tests" .}}{{end}}
 {{with .Change}}{{template "change" .}}{{end}}
 {{with .Map}}{{template "map" .}}{{end}}
+{{with .Recap}}{{template "recap" .}}{{end}}
 </main>
-<footer class="prompt"><span class="caret">&gt;</span>{{with .Prompt}}<span class="prompt-text">{{.}}</span>{{end}}<span class="cursor" aria-hidden="true"></span></footer>
+{{with .Recap}}{{template "decision" .}}{{else}}<footer class="prompt"><span class="caret">&gt;</span>{{with $.Prompt}}<span class="prompt-text">{{.}}</span>{{end}}<span class="cursor" aria-hidden="true"></span></footer>{{end}}
 <script src="/static/app.js" defer></script>
 </body>
 </html>{{end}}

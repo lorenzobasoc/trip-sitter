@@ -1,4 +1,4 @@
-{{define "page"}}<header class="heading">
+{{define "page"}}{{if .Head.Title}}<header class="heading">
   <div class="heading-text">
     <h1 class="title">{{.Head.Title}}</h1>
     {{with .Head.Subtitle}}<p class="subtitle">{{.}}</p>{{end}}
@@ -9,7 +9,7 @@
   </div>
 </header>
 {{with .Head.Tabs}}<nav class="subtabs" aria-label="Sections">{{range .}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
-{{end}}
+{{end}}{{end}}
 
 {{define "tests"}}<section class="frame">
   <h2 class="frame-title">TEST RUNS</h2>

@@ -157,6 +157,15 @@ func TestManualServeFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := feedback.Add(stateDir, feedback.Comment{
+		Round:    r.N,
+		Target:   feedback.Target{Kind: "element", Ref: "Cart|pieno|head|button.pay"},
+		Text:     "The Pay button is too small on mobile.",
+		Evidence: map[string]any{"component": "Cart", "scenario": "pieno", "side": "head", "selector": "button.pay", "base_html": "(no matching element on base)", "head_html": `<button class="pay">Pay</button>`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)

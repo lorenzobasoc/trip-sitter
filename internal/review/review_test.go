@@ -274,3 +274,26 @@ func TestRunDropsImportOnlyUndeclared(t *testing.T) {
 		}
 	}
 }
+
+func TestRevertUndoesOnlyTheGivenApprovals(t *testing.T) {
+	dir := t.TempDir()
+	keep := model.Change{Key: "k1", Endpoint: "POST /checkout", Kind: "changed", Path: "/a"}
+	drop := model.Change{Key: "k2", Endpoint: "POST /checkout", Kind: "changed", Path: "/b"}
+	if err := Approve(dir, keep, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := Approve(dir, drop, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveRefs(dir, []string{"r1", "r2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Revert(dir, []string{"k2"}, []string{"r2"}); err != nil {
+		t.Fatal(err)
+	}
+	ok, _ := Approved(dir)
+	refs, _ := ApprovedRefs(dir)
+	if !ok["k1"] || ok["k2"] || !slices.Equal(refs, []string{"r1"}) {
+		t.Fatalf("dopo Revert: approvate %v, refs %v; voluto solo k1 e r1", ok, refs)
+	}
+}

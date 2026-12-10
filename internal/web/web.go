@@ -40,16 +40,15 @@ const addr = "127.0.0.1:18100"
 // Previews: componente → [URL base, URL head] dell'anteprima.
 type Previews map[string][2]string
 
-//go:embed templates/index.html templates/fe.html templates/shell.html templates/page.html templates/change.html
+//go:embed templates/fe.html templates/shell.html templates/page.html templates/change.html templates/recap.html
 var templatesFS embed.FS
 
 //go:embed static
 var staticFS embed.FS
 
 var (
-	indexTmpl = template.Must(template.New("index.html").Funcs(template.FuncMap{"valueLines": valueLines}).ParseFS(templatesFS, "templates/index.html"))
 	feTmpl    = template.Must(template.ParseFS(templatesFS, "templates/fe.html"))
-	shellTmpl = template.Must(template.ParseFS(templatesFS, "templates/shell.html", "templates/page.html", "templates/change.html")).Lookup("shell")
+	shellTmpl = template.Must(template.New("shell").Funcs(template.FuncMap{"counted": counted, "unseenText": unseenText}).ParseFS(templatesFS, "templates/shell.html", "templates/page.html", "templates/change.html", "templates/recap.html")).Lookup("shell")
 )
 
 var errUnknownTarget = errors.New("unknown target")
@@ -85,16 +84,28 @@ type server struct {
 	r        *review.Round
 	pv       Previews
 	decided  chan<- string
-	mu       sync.Mutex // protegge done e la scrittura della decisione
-	done     bool
+	// undoWindow: per quanto un "approved" si può annullare prima di essere consegnato all'agente.
+	undoWindow time.Duration
+	mu         sync.Mutex // protegge done, pending e la scrittura della decisione
+	done       bool       // la decisione è stata consegnata: il round è chiuso
+	pending    *pendingDecision
 }
+
+// pendingDecision è un "approved" dentro la finestra di annullamento: keys e refs sono le voci che approve_unseen ha approvato.
+type pendingDecision struct{ keys, refs []string }
 
 // Handler serve le rotte della review. La decisione viene inviata su decided al più una volta.
 func Handler(stateDir string, r *review.Round, pv Previews, decided chan<- string) http.Handler {
-	s := &server{stateDir: stateDir, project: filepath.Base(filepath.Dir(stateDir)), branch: branchOf(stateDir), r: r, pv: pv, decided: decided}
+	return newServer(stateDir, r, pv, decided).routes()
+}
+
+func newServer(stateDir string, r *review.Round, pv Previews, decided chan<- string) *server {
+	return &server{stateDir: stateDir, project: filepath.Base(filepath.Dir(stateDir)), branch: branchOf(stateDir), r: r, pv: pv, decided: decided, undoWindow: 10 * time.Second}
+}
+
+func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
-	mux.HandleFunc("GET /legacy", s.index) // ponytail: vecchia pagina, rimossa al Task 9
 	mux.HandleFunc("GET /tests", s.tests)
 	mux.HandleFunc("GET /backend", s.backend)
 	mux.HandleFunc("GET /backend/map", s.backendMap)
@@ -105,8 +116,12 @@ func Handler(stateDir string, r *review.Round, pv Previews, decided chan<- strin
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
 	mux.HandleFunc("POST /api/approve", s.approve)
 	mux.HandleFunc("POST /api/comments", s.comment)
+	mux.HandleFunc("POST /api/comments/{id}", s.editComment)
+	mux.HandleFunc("DELETE /api/comments/{id}", s.deleteComment)
+	mux.HandleFunc("POST /api/comments/{id}/restore", s.restoreComment)
 	mux.HandleFunc("POST /api/rules", s.acceptRule)
 	mux.HandleFunc("POST /api/decision", s.decision)
+	mux.HandleFunc("POST /api/decision/undo", s.undo)
 	return mux
 }
 
@@ -130,20 +145,6 @@ func Serve(ctx context.Context, stateDir string, r *review.Round, pv Previews) (
 	defer cancel()
 	_ = srv.Shutdown(sctx)
 	return decision, err
-}
-
-type indexData struct {
-	R         *review.Round
-	Title     string
-	View      string // "intent" | "blocking"
-	Verdict   verdictView
-	Groups    []group
-	Blocking  []entry
-	OpenCount int
-	Unmatched []rules.Rule // regole senza una change da cui agganciarsi: in fondo alla pagina
-	Open      []feedback.Comment
-	Commands  []commandView
-	Findings  []findingView
 }
 
 type verdictView struct {
@@ -206,6 +207,7 @@ type pageBody struct {
 	Tests  *testsPage  // solo la pagina Tests
 	Map    *mapPage    // solo la pagina Endpoint map
 	Change *changePage // solo la pagina Backend › Changes
+	Recap  *recapData  // solo la pagina Recap: la sua barra di decisione sostituisce la riga di prompt
 	Prompt string      // testo della riga di prompt in basso
 }
 
@@ -221,7 +223,7 @@ func (s *server) page(w http.ResponseWriter, title string, active int, head Head
 	cs := cards(s.r, open, active)
 	round := s.r.N
 	s.mu.Unlock()
-	if head.Primary.Label == "" {
+	if head.Title != "" && head.Primary.Label == "" { // il Recap non ha titolo: la sua unica azione è la barra di decisione
 		head.Primary = nextAction(cs, active)
 	}
 	s.render(w, shellTmpl, shellData{
@@ -393,36 +395,6 @@ func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
 	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}}, pageBody{})
 }
 
-// recap è segnaposto: l'unica decisione del round (APPROVE ROUND, SEND BACK) arriva col Task 5.
-func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
-	s.page(w, "Recap", 4, Heading{Title: "Recap", Primary: Action{Label: "APPROVE ROUND"}}, pageBody{})
-}
-
-func (s *server) index(w http.ResponseWriter, req *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	open, err := feedback.Open(s.stateDir)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	v := review.ComputeVerdict(s.r)
-	st := verdictStyles[v.Level]
-	data := indexData{R: s.r, Title: fmt.Sprintf("trip-sitter · round %d", s.r.N), View: "intent", Open: open, Verdict: verdictView{Verdict: v, Label: st.Label, Class: st.Class}}
-	if req.URL.Query().Get("view") == "blocking" {
-		data.View = "blocking"
-	}
-	for _, c := range s.r.Commands {
-		data.Commands = append(data.Commands, commandOf(c))
-	}
-	data.Findings = findingViews(s.r)
-	data.Groups = buildGroups(s.r, changeViews(s.r), data.Findings, review.Blocking(s.r), open)
-	data.Blocking = blockingEntries(data.Groups)
-	data.OpenCount = len(data.Blocking)
-	data.Unmatched = placeRules(data.Groups, s.r.Changes, s.r.SuggestedRules)
-	s.render(w, indexTmpl, data)
-}
-
 func commandOf(c evidence.Command) commandView {
 	esito := "exit code not reported"
 	if c.ExitCode != nil {
@@ -505,6 +477,10 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed() {
+		http.Error(w, errDecided.Error(), http.StatusConflict)
+		return
+	}
 	var keys, refs []string
 	if body.Group != "" {
 		if body.Round != s.r.N {
@@ -585,7 +561,11 @@ func (s *server) approveEntries(keys, refs []string) error {
 			}
 		}
 	}
-	// Una seconda approvazione può far nascere una regola: la si propone già in questo giro.
+	return s.refreshRules()
+}
+
+// refreshRules ricalcola le regole proposte: una seconda approvazione può farne nascere una, la si propone già in questo giro.
+func (s *server) refreshRules() error {
 	apps, err := review.Approvals(s.stateDir)
 	if err != nil {
 		return err
@@ -640,8 +620,12 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed() {
+		http.Error(w, errDecided.Error(), http.StatusConflict)
+		return
+	}
 	ev, err := s.evidence(body.Target, body.BaseHTML, body.HeadHTML)
-	s.mu.Unlock()
 	if errors.Is(err, errUnknownTarget) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -740,9 +724,18 @@ func (s *server) evidence(t feedback.Target, baseHTML, headHTML string) (map[str
 	return nil, fmt.Errorf("invalid target kind: %q", t.Kind)
 }
 
+// errDecided: il round ha già una decisione (in attesa di annullamento o consegnata).
+var errDecided = errors.New("decision already recorded")
+
+// closed dice se il round non accetta più approvazioni né commenti: c'è una decisione in attesa o consegnata. Il chiamante tiene s.mu.
+func (s *server) closed() bool { return s.done || s.pending != nil }
+
+// decision registra la decisione del round. "approved" resta annullabile per undoWindow, poi va all'agente;
+// "sent_back" non approva niente e va subito. approve_unseen approva le voci aperte che l'utente non ha guardato.
 func (s *server) decision(w http.ResponseWriter, req *http.Request) {
 	var body struct {
-		Decision string `json:"decision"`
+		Decision      string `json:"decision"`
+		ApproveUnseen bool   `json:"approve_unseen"`
 	}
 	if !decodeBody(w, req, &body) {
 		return
@@ -753,22 +746,171 @@ func (s *server) decision(w http.ResponseWriter, req *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.done {
-		http.Error(w, "decision already recorded", http.StatusConflict)
+	if s.closed() {
+		http.Error(w, errDecided.Error(), http.StatusConflict)
 		return
 	}
-	s.r.Decision = body.Decision
-	if err := review.Save(s.stateDir, s.r); err != nil {
-		s.r.Decision = ""
+	open, err := feedback.Open(s.stateDir)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if body.Decision == "sent_back" {
+		if len(open) == 0 {
+			http.Error(w, "no comments", http.StatusConflict)
+			return
+		}
+		s.r.Decision = "sent_back"
+		if err := review.Save(s.stateDir, s.r); err != nil {
+			s.r.Decision = ""
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.finish("sent_back")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if len(open) > 0 {
+		http.Error(w, "comments pending", http.StatusConflict)
+		return
+	}
+	gs := pageGroups(s.r, open)
+	keys, refs := openEntries(gs)
+	if len(keys)+len(refs) > 0 && !body.ApproveUnseen {
+		http.Error(w, "unseen changes", http.StatusConflict)
+		return
+	}
+	if err := s.approveEntries(keys, refs); err != nil {
+		_ = s.revert(keys, refs)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.r.Decision = "approved"
+	if err := review.Save(s.stateDir, s.r); err != nil {
+		s.r.Decision = ""
+		_ = s.revert(keys, refs)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	p := &pendingDecision{keys: keys, refs: refs}
+	s.pending = p
+	time.AfterFunc(s.undoWindow, func() { s.confirm(p) })
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// confirm consegna l'approvazione all'agente, se nel frattempo non è stata annullata.
+func (s *server) confirm(p *pendingDecision) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending != p {
+		return
+	}
+	s.pending = nil
+	s.finish("approved")
+}
+
+// finish chiude il round e consegna la decisione a Serve; il canale è bufferizzato, senza lettore la decisione si perde senza bloccare. Il chiamante tiene s.mu.
+func (s *server) finish(decision string) {
 	s.done = true
-	select { // il canale è bufferizzato in Serve; senza lettore la decisione si perde senza bloccare
-	case s.decided <- body.Decision:
+	select {
+	case s.decided <- decision:
 	default:
 	}
+}
+
+// undo annulla un "approved" entro la finestra: toglie la decisione e le approvazioni fatte da approve_unseen.
+func (s *server) undo(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending == nil {
+		if s.done {
+			http.Error(w, "too late", http.StatusConflict)
+		} else {
+			http.Error(w, "nothing to undo", http.StatusConflict)
+		}
+		return
+	}
+	s.r.Decision = ""
+	if err := review.Save(s.stateDir, s.r); err != nil {
+		s.r.Decision = "approved"
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := s.revert(s.pending.keys, s.pending.refs); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.pending = nil
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// revert toglie da disco e dal round le approvazioni date; il chiamante tiene s.mu.
+func (s *server) revert(keys, refs []string) error {
+	if err := review.Revert(s.stateDir, keys, refs); err != nil {
+		return err
+	}
+	for j := range s.r.Changes {
+		if slices.Contains(keys, s.r.Changes[j].Key) {
+			s.r.Changes[j].Approved = false
+		}
+	}
+	s.r.ApprovedRefs = slices.DeleteFunc(s.r.ApprovedRefs, func(ref string) bool { return slices.Contains(refs, ref) })
+	return s.refreshRules()
+}
+
+// editComment cambia il testo di un commento (POST /api/comments/{id}).
+func (s *server) editComment(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Text string `json:"text"`
+	}
+	if !decodeBody(w, req, &body) {
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	if text == "" {
+		http.Error(w, "empty comment", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed() {
+		http.Error(w, errDecided.Error(), http.StatusConflict)
+		return
+	}
+	s.commentWrite(w, feedback.Edit(s.stateDir, req.PathValue("id"), text))
+}
+
+// deleteComment elimina un commento (DELETE /api/comments/{id}); restoreComment lo riporta.
+func (s *server) deleteComment(w http.ResponseWriter, req *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed() {
+		http.Error(w, errDecided.Error(), http.StatusConflict)
+		return
+	}
+	s.commentWrite(w, feedback.Remove(s.stateDir, req.PathValue("id")))
+}
+
+func (s *server) restoreComment(w http.ResponseWriter, req *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed() {
+		http.Error(w, errDecided.Error(), http.StatusConflict)
+		return
+	}
+	s.commentWrite(w, feedback.Restore(s.stateDir, req.PathValue("id")))
+}
+
+// commentWrite risponde a una modifica di commento: 204, 404 se l'ID non c'è, 500 per gli altri errori.
+func (s *server) commentWrite(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, feedback.ErrNotFound):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (s *server) change(key string) (model.Change, bool) {
