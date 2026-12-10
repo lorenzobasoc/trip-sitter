@@ -96,6 +96,10 @@ func TestManualServeFixture(t *testing.T) {
 			{ID: "r005", Method: "GET", Path: "/cart/42"},
 			{ID: "r006", Method: "GET", Path: "/users"},
 		},
+		Head: []model.Response{
+			{RequestID: "r001", Status: 200}, {RequestID: "r002", Status: 200}, {RequestID: "r003", Status: 200},
+			{RequestID: "r004", Status: 200}, {RequestID: "r005", Status: 200}, {RequestID: "r006", Status: 200},
+		},
 		Changes: changes,
 		Intents: []intent.Intent{
 			{ID: "loyalty-discount", Title: "Apply 10% loyalty discount to cart total"},

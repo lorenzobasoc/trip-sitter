@@ -96,7 +96,7 @@ func testCard(runs []evidence.TestRun) Card {
 	return c
 }
 
-// backendCard: fail se la head non risponde o ha uno status nuovo ≥ 500; review se restano gruppi aperti.
+// backendCard: fail se il lato after non risponde o ha uno status ≥ 500 non approvato; review se restano gruppi aperti.
 func backendCard(r *review.Round) Card {
 	be, _ := sidesOf(r)
 	if !be {
@@ -106,9 +106,9 @@ func backendCard(r *review.Round) Card {
 	open := openGroups(pageGroups(r))
 	switch {
 	case headDown(r):
-		c.State, c.Big = "fail", "head down"
+		c.State, c.Big = "fail", "after down"
 	case newServerError(r):
-		c.State, c.Big = "fail", "new 5xx"
+		c.State, c.Big = "fail", "after 5xx"
 	case open > 0:
 		c.State, c.Big = "review", counted(open, "change")
 	default:
@@ -117,15 +117,16 @@ func backendCard(r *review.Round) Card {
 	return c
 }
 
-// frontendCard: review se ci sono componenti toccati. Le anteprime non sono ancora collegate (Task 6).
+// frontendCard: review se ci sono componenti toccati, o se il frontend è cambiato senza componenti da contare.
+// Le anteprime non sono ancora collegate (Task 6).
 func frontendCard(r *review.Round) Card {
 	_, fe := sidesOf(r)
 	if !fe {
 		return Card{N: 3, Title: "FRONTEND", State: "none", Big: "0 changes"}
 	}
-	c := Card{N: 3, Title: "FRONTEND", Href: "/frontend", State: "ok", Big: "approved"}
+	c := Card{N: 3, Title: "FRONTEND", Href: "/frontend", State: "review", Big: "to review"}
 	if n := len(r.Components); n > 0 {
-		c.State, c.Big = "review", counted(n, "change")
+		c.Big = counted(n, "change")
 	}
 	return c
 }
@@ -150,7 +151,7 @@ func openGroups(gs []group) int {
 	return n
 }
 
-// headDown: la head non risponde a nessuna richiesta (o non ha girato affatto).
+// headDown: il lato after non risponde a nessuna richiesta (o non ha girato affatto).
 func headDown(r *review.Round) bool {
 	if len(r.Head) == 0 {
 		return len(r.Requests) > 0
@@ -158,11 +159,11 @@ func headDown(r *review.Round) bool {
 	return !slices.ContainsFunc(r.Head, func(h model.Response) bool { return h.Status != 0 })
 }
 
-// newServerError: uno status della head ≥ 500 che nel giro precedente non c'era.
+// newServerError: uno status passato a ≥ 500 dopo il before, non approvato.
 func newServerError(r *review.Round) bool {
 	return slices.ContainsFunc(r.Changes, func(c model.Change) bool {
 		n, _ := strconv.Atoi(c.Head)
-		return c.Kind == "status" && c.New && n >= 500
+		return c.Kind == "status" && !c.Approved && c.Head != c.Base && n >= 500
 	})
 }
 

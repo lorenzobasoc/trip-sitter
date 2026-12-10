@@ -337,8 +337,8 @@ body.app {
 .row[data-state="fail"] { --c: var(--bad); }
 
 .row-name {
-  flex: none;
-  min-width: 120px;
+  flex: 0 0 24ch;
+  overflow-wrap: anywhere;
   color: var(--title);
 }
 
@@ -346,6 +346,7 @@ body.app {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .row-state {

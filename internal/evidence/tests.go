@@ -15,20 +15,25 @@ type TestRun struct {
 	State  string // pass | fail | unknown
 }
 
+// cmdStart: il tool è un comando in posizione di comando (inizio, dopo && ; | o a capo), anche dietro npx,
+// pnpm, yarn, uv run, poetry run, python -m o un percorso.
+const cmdStart = `(?:^|&&|\|\||;|\||\n)\s*(?:(?:npx|pnpm(?:\s+exec)?|yarn|uv\s+run|poetry\s+run|python3?\s+-m)\s+)?(?:\S*/)?`
+
 var (
-	ansiRe    = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-	countRe   = regexp.MustCompile(`(\d+) (passed|failed|errors?)\b`) // riepilogo di pytest, vitest e jest
-	testsLine = regexp.MustCompile(`^\s*Tests\b`)                     // riga "Tests" di vitest e jest
+	ansiRe       = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	countRe      = regexp.MustCompile(`(\d+) (passed|failed|errors?)\b`) // riepilogo di pytest
+	testsLine    = regexp.MustCompile(`^\s*Tests\b`)                     // riga "Tests" di vitest e jest
+	suitesFailed = regexp.MustCompile(`(?m)^\s*Test (?:Suites|Files)\b.*\bfailed\b`)
 	// ponytail: il comando si riconosce dal nome del tool; un comando che ne lancia due conta il primo.
 	toolRes = []struct {
 		tool string
 		re   *regexp.Regexp
 	}{
-		{"pytest", regexp.MustCompile(`\bpytest\b`)},
-		{"vitest", regexp.MustCompile(`\bvitest\b`)},
-		{"jest", regexp.MustCompile(`\bjest\b`)},
-		{"tsc", regexp.MustCompile(`\btsc\b`)},
-		{"vite build", regexp.MustCompile(`\bvite build\b`)},
+		{"pytest", regexp.MustCompile(cmdStart + `pytest(?:\s|$)`)},
+		{"vitest", regexp.MustCompile(cmdStart + `vitest(?:\s|$)`)},
+		{"jest", regexp.MustCompile(cmdStart + `jest(?:\s|$)`)},
+		{"tsc", regexp.MustCompile(cmdStart + `tsc(?:\s|$)`)},
+		{"vite build", regexp.MustCompile(cmdStart + `vite\s+build(?:\s|$)`)},
 	}
 )
 
@@ -64,18 +69,21 @@ func toolOf(command string) string {
 func parseRun(tool, out string) TestRun {
 	run := TestRun{Tool: tool, State: "unknown"}
 	switch tool {
-	case "pytest", "vitest", "jest":
-		line := summaryLine(tool, out)
+	case "pytest":
+		line := lastLine(out, countRe.MatchString)
 		if line == "" {
 			return run
 		}
 		run.Passed, run.Failed = counts(line)
-		switch {
-		case run.Failed > 0:
-			run.State = "fail"
-		case run.Passed > 0:
-			run.State = "pass"
+		run.State = passFail(run, run.Failed > 0)
+	case "vitest", "jest":
+		line := lastLine(out, testsLine.MatchString)
+		suiteFailed := suitesFailed.MatchString(out)
+		if line == "" && !suiteFailed {
+			return run
 		}
+		run.Passed, run.Failed = counts(line)
+		run.State = passFail(run, run.Failed > 0 || suiteFailed)
 	case "tsc":
 		switch {
 		case strings.Contains(out, "error TS"):
@@ -94,11 +102,22 @@ func parseRun(tool, out string) TestRun {
 	return run
 }
 
-// summaryLine è l'ultima riga di riepilogo dell'output; "" se non ce n'è.
-func summaryLine(tool, out string) string {
+// passFail: fail se failing, pass se passa almeno un test, altrimenti unknown.
+func passFail(run TestRun, failing bool) string {
+	switch {
+	case failing:
+		return "fail"
+	case run.Passed > 0:
+		return "pass"
+	}
+	return "unknown"
+}
+
+// lastLine è l'ultima riga di out che soddisfa ok; "" se non ce n'è.
+func lastLine(out string, ok func(string) bool) string {
 	last := ""
 	for _, line := range strings.Split(out, "\n") {
-		if tool == "pytest" && countRe.MatchString(line) || tool != "pytest" && testsLine.MatchString(line) {
+		if ok(line) {
 			last = line
 		}
 	}

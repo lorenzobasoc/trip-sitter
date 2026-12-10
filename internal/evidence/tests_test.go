@@ -103,8 +103,42 @@ func TestParseIgnoresOtherCommands(t *testing.T) {
 	runs := ParseTests([]Command{
 		{Command: "ls -la", Stdout: "42 passed"},
 		{Command: "python seed.py --rows 200", Stdout: "seed row 001 ok"},
+		{Command: "pip install pytest", Stdout: "42 passed"},
+		{Command: "cat pytest.ini", Stdout: "42 passed"},
+		{Command: "grep -rn tsc src", Stdout: "error TS1"},
 	})
 	if len(runs) != 0 {
 		t.Fatalf("got %+v, attese nessuna esecuzione", runs)
+	}
+}
+
+// Il tool conta solo in posizione di comando: all'inizio, dopo && ; | o a capo, anche dietro un prefisso.
+func TestParseToolInCommandPosition(t *testing.T) {
+	cases := []struct{ command, stdout, tool string }{
+		{"cd backend && python -m pytest -q", "1 passed", "pytest"},
+		{"cd web; ./node_modules/.bin/tsc --noEmit", "", "tsc"},
+		{"pnpm exec vitest run", " Tests  1 passed (1)", "vitest"},
+		{"uv run pytest", "1 passed", "pytest"},
+		{"npx vite build | tee build.log", "built in 1s", "vite build"},
+		{"set -e\npytest", "1 passed", "pytest"},
+	}
+	for _, c := range cases {
+		if got := one(t, c.command, c.stdout, ""); got.Tool != c.tool {
+			t.Fatalf("%q: tool %q, atteso %q", c.command, got.Tool, c.tool)
+		}
+	}
+}
+
+// Una riga Test Suites o Test Files con "failed" è un fallimento, anche se la riga Tests passa.
+func TestParseJestSuiteFailIsFail(t *testing.T) {
+	cases := []struct{ name, command, stdout, state string }{
+		{"jest suite fallita", "npx jest", "Test Suites: 1 failed, 1 passed, 2 total\nTests:       3 passed, 3 total", "fail"},
+		{"vitest file fallito", "npx vitest run", "Test Files  1 failed | 3 passed (4)\n     Tests  10 passed (10)", "fail"},
+		{"jest tutto verde", "npx jest", "Test Suites: 2 passed, 2 total\nTests:       5 passed, 5 total", "pass"},
+	}
+	for _, c := range cases {
+		if got := one(t, c.command, c.stdout, ""); got.State != c.state {
+			t.Fatalf("%s: stato %q, atteso %q", c.name, got.State, c.state)
+		}
 	}
 }

@@ -21,11 +21,11 @@
 </section>
 <section class="frame">
   <h2 class="frame-title">REPLAYED REQUESTS</h2>
-  <p class="line">{{.Requests}} {{if eq .Requests 1}}request{{else}}requests{{end}} replayed against base and head.</p>
+  <p class="line">{{.Requests}} {{if eq .Requests 1}}request{{else}}requests{{end}} replayed before and after.</p>
 </section>
 <section class="frame">
   <h2 class="frame-title">UNTESTED ENDPOINTS</h2>
-  {{range .Untested}}{{template "row" .}}{{else}}<p class="empty">Every endpoint of head is reached by a request.</p>{{end}}
+  {{range .Untested}}{{template "row" .}}{{else}}<p class="empty">Every endpoint of the after code is reached by a request.</p>{{end}}
 </section>{{end}}
 
 {{define "row"}}<div class="row" data-state="{{.State}}"><span class="row-name">{{.Name}}</span><span class="row-value">{{.Value}}</span>{{with .Label}}<span class="row-state">{{.}}</span>{{end}}</div>

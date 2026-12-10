@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -40,16 +41,25 @@ func TestTestCardStates(t *testing.T) {
 }
 
 func TestBackendCardNew5xxFails(t *testing.T) {
-	r, _ := testRound(t)
-	r.Area = workspace.Area{BE: true}
-	r.Head = []model.Response{{RequestID: "r001", Status: 200}}
-	r.Changes = []model.Change{{Key: "s1", Kind: "status", Base: "200", Head: "500", Relevance: "high", New: true, Endpoint: "POST /checkout", RequestID: "r001"}}
-	if got := cardOf(t, cards(r, 2), 2); got.State != "fail" {
-		t.Fatalf("status 500 nuovo: stato %q, atteso fail", got.State)
+	cases := []struct {
+		name       string
+		base, head string
+		approved   bool
+		wantFail   bool
+	}{
+		{"5xx non approvato, prima 200", "200", "500", false, true},
+		{"5xx approvato", "200", "500", true, false},
+		{"5xx già prima", "500", "500", false, false},
 	}
-	r.Changes[0].New = false
-	if got := cardOf(t, cards(r, 2), 2); got.State == "fail" {
-		t.Fatalf("status 500 non nuovo: stato fail, atteso review")
+	for _, c := range cases {
+		r, _ := testRound(t)
+		r.Area = workspace.Area{BE: true}
+		r.Head = []model.Response{{RequestID: "r001", Status: 200}}
+		r.Changes = []model.Change{{Key: "s1", Kind: "status", Base: c.base, Head: c.head, Relevance: "high", Approved: c.approved, Endpoint: "POST /checkout", RequestID: "r001"}}
+		got := cardOf(t, cards(r, 2), 2)
+		if (got.State == "fail") != c.wantFail {
+			t.Fatalf("%s: stato %q, fail atteso %v", c.name, got.State, c.wantFail)
+		}
 	}
 }
 
@@ -57,8 +67,46 @@ func TestBackendCardHeadDownFails(t *testing.T) {
 	r, _ := testRound(t)
 	r.Area = workspace.Area{BE: true}
 	r.Head = []model.Response{{RequestID: "r001", Status: 0}}
-	if got := cardOf(t, cards(r, 2), 2); got.State != "fail" {
-		t.Fatalf("head non risponde: stato %q, atteso fail", got.State)
+	if got := cardOf(t, cards(r, 2), 2); got.State != "fail" || got.Big != "after down" {
+		t.Fatalf("after non risponde: stato %q big %q, attesi fail \"after down\"", got.State, got.Big)
+	}
+}
+
+func TestFrontendCardNoComponentsIsReview(t *testing.T) {
+	r, _ := testRound(t)
+	r.Area = workspace.Area{FE: true}
+	r.Components = nil
+	if got := cardOf(t, cards(r, 3), 3); got.State != "review" || got.Big != "to review" {
+		t.Fatalf("FE senza componenti: stato %q big %q, attesi review \"to review\"", got.State, got.Big)
+	}
+}
+
+// Nell'interfaccia non compaiono le parole base e head (si dice before e after); il tag <head> non conta.
+func TestUINeverSaysBaseOrHead(t *testing.T) {
+	bare := regexp.MustCompile(`(?i)\b(base|head)\b`)
+	r, stateDir := testRound(t)
+	r.Area = workspace.Area{BE: true}
+	r.Head = []model.Response{{RequestID: "r001", Status: 0}}
+	r.Untested = []string{"GET /x"}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	for _, path := range []string{"/tests", "/backend"} {
+		body := strings.NewReplacer("<head>", "", "</head>", "").Replace(do(t, h, http.MethodGet, path, "").Body.String())
+		if m := bare.FindString(body); m != "" {
+			t.Fatalf("GET %s: la pagina contiene %q", path, m)
+		}
+	}
+}
+
+func TestTestsPageCommandExitLabel(t *testing.T) {
+	r, stateDir := testRound(t)
+	ok := 0
+	r.Commands = []evidence.Command{{Command: "make lint"}, {Command: "make test", ExitCode: &ok}}
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/tests", "").Body.String()
+	if strings.Contains(body, "exit code not reported") {
+		t.Fatalf("comando senza codice d'uscita: la pagina mostra un'etichetta di esito")
+	}
+	if !strings.Contains(body, "exit 0") {
+		t.Fatalf("comando con codice 0: manca \"exit 0\"")
 	}
 }
 
