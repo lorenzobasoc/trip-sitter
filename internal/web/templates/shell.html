@@ -20,7 +20,7 @@
 {{with .Tests}}{{template "tests" .}}{{end}}
 {{with .Map}}{{template "map" .}}{{end}}
 </main>
-<footer class="prompt"><span class="caret">&gt;</span><span class="cursor" aria-hidden="true"></span></footer>
+<footer class="prompt"><span class="caret">&gt;</span>{{with .Map}}<span class="prompt-text">Click an endpoint to see the path of its request</span>{{end}}<span class="cursor" aria-hidden="true"></span></footer>
 </body>
 </html>{{end}}
 

@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -56,8 +57,9 @@ func endpointMap(r *review.Round) []endpointGroup {
 	return out
 }
 
-// endpointNodes: un nodo per endpoint di head, per endpoint rimosso e per endpoint di una change.
-func endpointNodes(r *review.Round) []endpointNode {
+// endpointKeys: gli endpoint della mappa una volta ciascuno. gen.Endpoint prende il primo template che combacia,
+// quindi i percorsi senza parametri vengono prima di quelli con {id}: /users/me batte /users/{id}.
+func endpointKeys(r *review.Round) []string {
 	var keys []string
 	seen := map[string]bool{}
 	for _, ep := range slices.Concat(r.Endpoints, endpointsOfChanges(r)) {
@@ -66,6 +68,15 @@ func endpointNodes(r *review.Round) []endpointNode {
 			keys = append(keys, ep)
 		}
 	}
+	slices.SortStableFunc(keys, func(a, b string) int {
+		return cmp.Compare(strings.Count(a, "{"), strings.Count(b, "{"))
+	})
+	return keys
+}
+
+// endpointNodes: un nodo per endpoint della mappa. Diffs conta le change per Key, una volta ciascuna.
+func endpointNodes(r *review.Round) []endpointNode {
+	keys := endpointKeys(r)
 	reqs := map[string]int{}
 	for _, q := range r.Requests {
 		reqs[gen.Endpoint(q.Method, q.Path, keys)]++
@@ -75,6 +86,7 @@ func endpointNodes(r *review.Round) []endpointNode {
 		m, p, _ := strings.Cut(ep, " ")
 		n := endpointNode{Method: m, Path: p, Requests: reqs[ep]}
 		var removed, added bool
+		counted := map[string]bool{}
 		for _, c := range r.Changes {
 			switch {
 			case c.Endpoint != ep:
@@ -82,7 +94,8 @@ func endpointNodes(r *review.Round) []endpointNode {
 				removed = true
 			case c.Kind == "new-endpoint":
 				added = true
-			default:
+			case !counted[c.Key]:
+				counted[c.Key] = true
 				n.Diffs++
 			}
 		}
@@ -136,9 +149,10 @@ func pipeline(r *review.Round, endpoint string) []pipeNode {
 	if _, ok := findNode(r, endpoint); !ok {
 		return nil
 	}
+	keys := endpointKeys(r)
 	idx, first := -1, -1
 	for i, q := range r.Requests {
-		if gen.Endpoint(q.Method, q.Path, []string{endpoint}) != endpoint {
+		if gen.Endpoint(q.Method, q.Path, keys) != endpoint {
 			continue
 		}
 		if first < 0 {
@@ -153,42 +167,77 @@ func pipeline(r *review.Round, endpoint string) []pipeNode {
 		idx = first
 	}
 	if idx < 0 {
-		return []pipeNode{
-			{Title: "REQUEST", Lines: []pipeLine{{Text: "no request reaches it"}}},
-			{Title: "QUERIES"}, {Title: "CALLS"}, {Title: "RESPONSE"},
-		}
+		return []pipeNode{{Title: "REQUEST"}, {Title: "QUERIES"}, {Title: "CALLS"}, {Title: "RESPONSE"}}
 	}
 	q := r.Requests[idx]
 	var b, h model.Response
 	if idx < len(r.Base) && idx < len(r.Head) {
 		b, h = r.Base[idx], r.Head[idx]
 	}
-	bodyTexts := bodyChanges(r, q.ID)
-	statusDiv := b.Status != h.Status
+	body := bodyChanges(r, idx)
 	return []pipeNode{
 		{Title: "REQUEST", Lines: []pipeLine{{Text: q.Method + " " + q.Path}}},
 		{Title: "QUERIES", Lines: sided(b.Queries, h.Queries), Diverges: !slices.Equal(b.Queries, h.Queries)},
-		{Title: "CALLS", Lines: sided(callTexts(b.Calls), callTexts(h.Calls)), Diverges: !slices.Equal(b.Calls, h.Calls)},
-		{Title: "RESPONSE", Lines: append(sided([]string{fmt.Sprint(b.Status)}, []string{fmt.Sprint(h.Status)}), plain(bodyTexts)...), Diverges: statusDiv || len(bodyTexts) > 0},
+		{Title: "CALLS", Lines: callLines(b.Calls, h.Calls), Diverges: !sameCalls(b.Calls, h.Calls)},
+		{Title: "RESPONSE", Lines: append(sided([]string{fmt.Sprint(b.Status)}, []string{fmt.Sprint(h.Status)}), bodyLines(body)...), Diverges: b.Status != h.Status || len(body) > 0},
 	}
 }
 
 // divergent: prima e dopo differiscono in query, chiamate, stato o contenuto della risposta.
 func divergent(r *review.Round, i int) bool {
 	b, h := r.Base[i], r.Head[i]
-	return !slices.Equal(b.Queries, h.Queries) || !slices.Equal(b.Calls, h.Calls) || b.Status != h.Status || len(bodyChanges(r, r.Requests[i].ID)) > 0
+	return !slices.Equal(b.Queries, h.Queries) || !sameCalls(b.Calls, h.Calls) || b.Status != h.Status || len(bodyChanges(r, i)) > 0
 }
 
-// bodyChanges: le change della risposta di una richiesta, "changed /0/id"; query e chiamate hanno i loro passi.
-func bodyChanges(r *review.Round, requestID string) []string {
-	var out []string
+// bodyChanges: le change della risposta della richiesta i, stato incluso. Query e chiamate hanno i loro passi;
+// il riordino delle sole query (Base uguale alle query di prima) è loro, un riordino della radice del corpo resta.
+func bodyChanges(r *review.Round, i int) []model.Change {
+	if i >= len(r.Base) {
+		return nil
+	}
+	queries, _ := json.Marshal(r.Base[i].Queries)
+	id := r.Requests[i].ID
+	var out []model.Change
 	for _, c := range r.Changes {
-		if c.RequestID != requestID || c.Kind == "queries" || c.Kind == "calls" || c.Kind == "new-endpoint" || c.Kind == "removed-endpoint" {
-			continue
+		switch {
+		case c.RequestID != id, c.Kind == "queries", c.Kind == "calls", c.Kind == "new-endpoint", c.Kind == "removed-endpoint":
+		case c.Kind == "reordered" && c.Base == string(queries):
+		default:
+			out = append(out, c)
 		}
-		out = append(out, strings.TrimSpace(c.Kind+" "+c.Path))
 	}
 	return out
+}
+
+// bodyLines: una riga per change del corpo, senza lo stato (già in RESPONSE come before/after).
+func bodyLines(cs []model.Change) []pipeLine {
+	var out []pipeLine
+	for _, c := range cs {
+		if c.Kind != "status" {
+			out = append(out, pipeLine{Text: strings.TrimSpace(c.Kind + " " + c.Path)})
+		}
+	}
+	return out
+}
+
+// sameCalls: stessi metodo e URL in stesso ordine; lo stato non conta.
+func sameCalls(b, h []model.Call) bool {
+	return slices.Equal(callKeys(b), callKeys(h))
+}
+
+func callKeys(cs []model.Call) []string {
+	out := make([]string, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, c.Method+" "+c.URL)
+	}
+	return out
+}
+
+func callLines(b, h []model.Call) []pipeLine {
+	if sameCalls(b, h) {
+		return plain(callTexts(h))
+	}
+	return sided(callTexts(b), callTexts(h))
 }
 
 func callTexts(cs []model.Call) []string {
