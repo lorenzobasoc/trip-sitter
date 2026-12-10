@@ -60,6 +60,7 @@
   // stop: il server non risponde più. Il giro non va avanti: si ferma l'animazione e le righe in corso diventano errori.
   function stop() {
     chip.textContent = "STOPPED";
+    chip.parentElement.classList.add("bad");
     duck.style.animationPlayState = "paused";
     status.textContent = "trip-sitter has stopped: run the review again";
     status.classList.add("bad");
