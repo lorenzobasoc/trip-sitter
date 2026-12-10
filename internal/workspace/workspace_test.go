@@ -22,11 +22,119 @@ func sample(t *testing.T) (string, config.Config) {
 	return dir, cfg
 }
 
-func TestComponents(t *testing.T) {
-	cfg := config.Frontend{Dir: "frontend", Components: "src/components"}
-	got := Components([]string{"frontend/src/components/Cart.tsx", "frontend/src/main.tsx"}, cfg)
-	if !reflect.DeepEqual(got, []string{"Cart"}) {
-		t.Fatalf("got %v", got)
+// writeFiles crea i file (percorsi con /) sotto dir.
+func writeFiles(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+var feCfg = config.Frontend{Dir: "frontend", Components: "src/components"}
+
+func TestAddedFilesIncludesUntracked(t *testing.T) {
+	dir, _ := sample(t)
+	writeFiles(t, dir, map[string]string{"frontend/src/components/DateFilter.tsx": "export default function DateFilter() { return null }\n"})
+	added, err := AddedFiles(dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(added, "frontend/src/components/DateFilter.tsx") {
+		t.Errorf("manca il non tracciato nuovo: %v", added)
+	}
+	if slices.Contains(added, "frontend/src/components/Cart.tsx") {
+		t.Errorf("Cart.tsx esiste in base, non è aggiunto: %v", added)
+	}
+}
+
+func TestAffectedDirectComponent(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"frontend/src/components/Cart.tsx": "export default function Cart() {}\n"})
+	got, err := AffectedComponents(dir, []string{"frontend/src/components/Cart.tsx"}, nil, feCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Affected{{Name: "Cart", File: "frontend/src/components/Cart.tsx"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestAffectedViaChangedTsFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"frontend/src/hooks/useTrips.ts":       "export const useTrips = () => []\n",
+		"frontend/src/components/TripList.tsx": "import { useTrips } from '../hooks/useTrips'\nexport default function TripList() { return useTrips() }\n",
+	})
+	got, err := AffectedComponents(dir, []string{"frontend/src/hooks/useTrips.ts"}, nil, feCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Affected{{Name: "TripList", File: "frontend/src/components/TripList.tsx", Via: "frontend/src/hooks/useTrips.ts"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestAffectedTransitive(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"frontend/src/hooks/useTrips.ts":        "export const useTrips = () => []\n",
+		"frontend/src/components/B.tsx":         "import { useTrips } from '../hooks/useTrips'\nexport default function B() { return useTrips() }\n",
+		"frontend/src/components/A.tsx":         "import B from './B'\nexport default function A() { return B() }\n",
+		"frontend/src/components/Unrelated.tsx": "export default function Unrelated() { return null }\n",
+	})
+	got, err := AffectedComponents(dir, []string{"frontend/src/hooks/useTrips.ts"}, nil, feCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		if a.Via != "frontend/src/hooks/useTrips.ts" {
+			t.Errorf("%s: Via = %q", a.Name, a.Via)
+		}
+		names = append(names, a.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"A", "B"}) {
+		t.Fatalf("componenti = %v, want [A B]", names)
+	}
+}
+
+func TestAffectedNewComponent(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"frontend/src/components/DateFilter.tsx": "export default function DateFilter() {}\n"})
+	file := "frontend/src/components/DateFilter.tsx"
+	got, err := AffectedComponents(dir, []string{file}, []string{file}, feCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Affected{{Name: "DateFilter", File: file, New: true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestAffectedIgnoresNonComponents(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"frontend/src/utils/format.ts":      "export const money = (n: number) => String(n)\n",
+		"frontend/src/main.tsx":             "import Cart from './components/Cart'\n",
+		"frontend/src/components/Cart.tsx":  "export default function Cart() {}\n",
+		"frontend/src/components/Other.tsx": "export default function Other() {}\n",
+	})
+	changed := []string{"frontend/src/utils/format.ts", "frontend/src/main.tsx"}
+	got, err := AffectedComponents(dir, changed, nil, feCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("un file non componente non rende nessun componente toccato: %+v", got)
 	}
 }
 

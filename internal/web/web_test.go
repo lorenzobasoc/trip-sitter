@@ -31,10 +31,12 @@ func testRound(t *testing.T) (*review.Round, string) {
 			Key: "k1", RequestID: "r001", Endpoint: "POST /checkout", Kind: "changed",
 			Path: "/total", Base: "90", Head: "85", Relevance: "high", New: true,
 		}},
-		Intents:    []intent.Intent{{ID: "sconto-15", Title: "Sconto 15%"}},
-		ByIntent:   map[string][]intent.Hunk{"sconto-15": {{File: "backend/pricing.py", Start: 3, End: 4, Text: "+RATE = 0.15"}}},
-		Undeclared: []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12, Text: "+created = 1"}},
-		Components: []string{"Cart"},
+		Intents:     []intent.Intent{{ID: "sconto-15", Title: "Sconto 15%"}},
+		ByIntent:    map[string][]intent.Hunk{"sconto-15": {{File: "backend/pricing.py", Start: 3, End: 4, Text: "+RATE = 0.15"}}},
+		Undeclared:  []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12, Text: "+created = 1"}},
+		Components:  []string{"Cart"},
+		FrontendDir: "frontend",
+		BackendDir:  "backend",
 	}, t.TempDir()
 }
 
@@ -361,7 +363,7 @@ func TestApproveGroupApprovesAllItsKeys(t *testing.T) {
 	r, stateDir := linesRound(t)
 	r.Changes = append(r.Changes, model.Change{Key: "k3", Endpoint: "GET /trips", Kind: "added", Path: "/x", Head: "1", Relevance: "low", Intents: []string{"sconto-15"}})
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","round":1}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
 	}
 	if !r.Changes[0].Approved || !r.Changes[2].Approved || r.Changes[1].Approved {
@@ -380,7 +382,7 @@ func TestApproveGroupWithOpenCommentKeepsThatKeyOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","round":1}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST = %d", rec.Code)
 	}
 	if r.Changes[0].Approved || !r.Changes[2].Approved {
@@ -403,7 +405,7 @@ func TestSkipApprovesNothing(t *testing.T) {
 
 func TestApproveGroupUnknown(t *testing.T) {
 	r, stateDir := linesRound(t)
-	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"group":"Z","round":1}`); rec.Code != http.StatusNotFound {
+	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"group":"Z","side":"backend","round":1}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("POST = %d, voluto 404", rec.Code)
 	}
 }
@@ -413,17 +415,17 @@ func TestApproveGroupClearsUndeclaredHunk(t *testing.T) {
 	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, Undeclared: []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12, Text: "+created = 1\n+x = 2"}}}
 	stateDir := t.TempDir()
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if cardOf(t, cards(r, nil, 2), 2).State != "review" {
+	if cardOf(t, cards(r, nil, 2, feState{}), 2).State != "review" {
 		t.Fatalf("prima dell'approvazione la card BACKEND deve essere da rivedere")
 	}
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"X","round":1}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"X","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
 	}
 	refs, err := review.ApprovedRefs(stateDir)
 	if err != nil || !slices.Equal(refs, []string{review.HunkKey(r.Undeclared[0])}) {
 		t.Fatalf("approved-refs = %v, %v", refs, err)
 	}
-	if cardOf(t, cards(r, nil, 2), 2).State != "ok" {
+	if cardOf(t, cards(r, nil, 2, feState{}), 2).State != "ok" {
 		t.Fatalf("dopo l'approvazione la card BACKEND deve essere ok")
 	}
 	if len(review.Blocking(r).Undeclared) != 0 {
@@ -441,7 +443,7 @@ func TestApprovalDoesNotCarryToChangedContent(t *testing.T) {
 	stateDir := t.TempDir()
 	h := Handler(stateDir, r, nil, make(chan string, 1))
 	for _, g := range []string{"X", "Y"} {
-		if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"`+g+`","round":1}`); rec.Code != http.StatusNoContent {
+		if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"`+g+`","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
 			t.Fatalf("approve %s = %d: %s", g, rec.Code, rec.Body.String())
 		}
 	}
@@ -472,13 +474,13 @@ func TestIntentHunkWithoutDifferenceStaysOpen(t *testing.T) {
 	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, Intents: []intent.Intent{{ID: "sconto-15", Title: "Sconto 15%"}},
 		ByIntent: map[string][]intent.Hunk{"sconto-15": {{File: "backend/pricing.py", Start: 3, End: 4, Text: "+RATE = 0.15"}}}}
 	stateDir := t.TempDir()
-	if got := cardOf(t, cards(r, nil, 2), 2); got.State != "review" {
+	if got := cardOf(t, cards(r, nil, 2, feState{}), 2); got.State != "review" {
 		t.Fatalf("prima dell'approvazione la card BACKEND è %q, voluto review", got.State)
 	}
-	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"group":"A","round":1}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"group":"A","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cardOf(t, cards(r, nil, 2), 2); got.State != "ok" {
+	if got := cardOf(t, cards(r, nil, 2, feState{}), 2); got.State != "ok" {
 		t.Fatalf("dopo l'approvazione la card BACKEND è %q, voluto ok", got.State)
 	}
 }
@@ -492,7 +494,7 @@ func TestGroupApprovalKeepsHunkWithLinesComment(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"X","round":1}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"X","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
 	}
 	if refs, _ := review.ApprovedRefs(stateDir); len(refs) != 0 {
@@ -534,7 +536,7 @@ func TestConfirmedFindingWithOpenCommentStaysOpen(t *testing.T) {
 // Il body di /api/approve deve essere JSON: un form text/plain da un'altra pagina non approva nulla.
 func TestApproveRejectsNonJSONBody(t *testing.T) {
 	r, stateDir := linesRound(t)
-	req := httptest.NewRequest(http.MethodPost, "/api/approve", strings.NewReader(`{"group":"A","round":1}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/approve", strings.NewReader(`{"group":"A","side":"backend","round":1}`))
 	req.Header.Set("Content-Type", "text/plain")
 	rec := httptest.NewRecorder()
 	Handler(stateDir, r, nil, make(chan string, 1)).ServeHTTP(rec, req)
@@ -550,7 +552,7 @@ func TestApproveRejectsNonJSONBody(t *testing.T) {
 func TestGroupApprovalRejectsOtherRound(t *testing.T) {
 	r, stateDir := linesRound(t)
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","round":7}`); rec.Code != http.StatusConflict {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","side":"backend","round":7}`); rec.Code != http.StatusConflict {
 		t.Fatalf("POST = %d, voluto 409", rec.Code)
 	}
 	if apps, _ := review.Approvals(stateDir); len(apps) != 0 {
@@ -609,7 +611,7 @@ func TestFindingStaysWithApprovedUndeclaredHunk(t *testing.T) {
 func TestEmptyIntentSaysNothingToReview(t *testing.T) {
 	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, Intents: []intent.Intent{{ID: "a", Title: "Sconto"}}}
 	gs := pageGroups(r, nil)
-	cp, ok := changePageOf(r, gs, nil, "1")
+	cp, ok := changePageOf(r, sideBackend, gs, nil, "1")
 	if !ok || cp.State != "nothing to review" {
 		t.Fatalf("stato pagina = %+v, voluto \"nothing to review\"", cp)
 	}
@@ -622,7 +624,7 @@ func TestEmptyIntentSaysNothingToReview(t *testing.T) {
 func TestEmptyUndeclaredGroupSaysNothingToReview(t *testing.T) {
 	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, IgnoredImports: 2}
 	gs := pageGroups(r, nil)
-	cp, ok := changePageOf(r, gs, nil, "1")
+	cp, ok := changePageOf(r, sideBackend, gs, nil, "1")
 	if !ok || cp.State != "nothing to review" {
 		t.Fatalf("stato pagina = %+v, voluto \"nothing to review\"", cp)
 	}
@@ -1184,5 +1186,58 @@ func TestRevertKeepsMemoryWhenDiskFails(t *testing.T) {
 	}
 	if r.Changes[0].Approved || len(r.ApprovedRefs) != 0 {
 		t.Fatalf("stato in memoria non pulito: approved=%v refs=%v", r.Changes[0].Approved, r.ApprovedRefs)
+	}
+}
+
+// Frontend › Components: una card per componente, con stato e etichetta; quella scelta è aria-current e ha il confronto.
+func TestComponentsPageCards(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	r.Affected = append(r.Affected, workspace.Affected{Name: "DateFilter", File: "frontend/src/components/DateFilter.tsx", New: true})
+	r.Components = []string{"Cart", "DateFilter"}
+	writeFixture(t, stateDir, "Cart", "pieno")
+	h := Handler(stateDir, r, Previews{"Cart": cartPreviews["Cart"], "DateFilter": {"", "http://127.0.0.1:18102/?component=DateFilter"}}, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/visual", `{"component":"Cart","scenario":"pieno","same":false}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d", rec.Code)
+	}
+	body := do(t, h, http.MethodGet, "/frontend/components?component=Cart", "").Body.String()
+	for _, want := range []string{"Cart.tsx", "DateFilter.tsx", "! LOOKS DIFFERENT", "NEW</span>", `aria-current="true"`, "/fe/Cart?embed=1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/frontend/components non contiene %q", want)
+		}
+	}
+	if strings.Contains(body, "Full app") {
+		t.Error("la scheda Full app non deve comparire prima del Task 19")
+	}
+}
+
+// Il confronto in linea (embed=1) non mostra la cornice: niente navigazione né barra dello scenario.
+func TestFEEmbedHidesChrome(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	writeFixture(t, stateDir, "Cart", "pieno")
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	page := do(t, h, http.MethodGet, "/fe/Cart?embed=1&scenario=pieno", "").Body.String()
+	if strings.Contains(page, "fe-back") || strings.Contains(page, `class="top"`) || !strings.Contains(page, "embed") {
+		t.Fatal("con embed=1 la pagina mostra ancora la cornice")
+	}
+	full := do(t, h, http.MethodGet, "/fe/Cart", "").Body.String()
+	if !strings.Contains(full, "fe-back") {
+		t.Fatal("senza embed la navigazione deve esserci")
+	}
+}
+
+// Un commento sull'elemento aperto dentro un intento porta l'ID dell'intento nelle prove.
+func TestElementCommentCarriesIntentID(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	body := `{"target":{"kind":"element","ref":"Cart|pieno|head|button.pay"},"text":"too small","head_html":"<button>","intent_id":"sconto-15"}`
+	if rec := do(t, h, http.MethodPost, "/api/comments", body); rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	open, err := feedback.Open(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 1 || open[0].Evidence["intent_id"] != "sconto-15" {
+		t.Fatalf("prove del commento = %v, voluto intent_id sconto-15", open)
 	}
 }

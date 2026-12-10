@@ -10,6 +10,7 @@
     </div>
     {{with .Intent}}<button type="button" class="btn" data-action="open-composer">+ COMMENT THIS CHANGE</button>{{end}}
   </div>
+  {{if eq .Side "frontend"}}{{template "compRow" .}}{{with .Preview}}{{template "compare" .}}{{end}}{{end}}
   {{range .Notes}}{{template "note" .}}{{end}}
   {{with .Intent}}<form class="composer" data-kind="intent" data-ref="{{.}}" hidden>
     <textarea name="text" required placeholder="What should change?"></textarea>
@@ -58,3 +59,13 @@
 {{end}}{{end}}{{end}}
 
 {{define "note"}}<div class="note-you"><span class="note-who">YOU › {{.Label}}</span> {{.Text}}</div>{{end}}
+
+{{define "compRow"}}{{with .Components}}<div class="comp-row">
+  <span class="comp-row-label">COMPONENTS IN THIS CHANGE</span>
+  {{range .}}<a class="comp-chip" data-state="{{.State}}"{{if .Selected}} aria-current="true"{{end}} href="{{.Href}}">{{if .Selected}}▼ {{end}}{{.Name}}.tsx · {{.Label}}</a>{{end}}
+</div>{{end}}{{end}}
+
+{{define "compare"}}<section class="compare" data-state="{{.State}}">
+  <h3 class="compare-title"><span class="caret">&gt;</span> {{.Name}}.tsx <span class="compare-sub">{{.Why}}{{with .Count}} · {{.}}{{end}}</span></h3>
+  {{with .Embed}}<iframe class="compare-frame" src="{{.}}" title="{{$.Name}} before and after"></iframe>{{else}}<p class="compare-note">{{.Note}}</p>{{end}}
+</section>{{end}}

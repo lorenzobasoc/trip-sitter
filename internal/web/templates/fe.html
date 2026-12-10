@@ -6,8 +6,8 @@
 <title>trip-sitter · {{.Component}} · round {{.Round}}</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="fe-page" data-component="{{.Component}}" data-scenario="{{.Scenario}}">
-<header class="top">
+<body class="fe-page{{if .Embed}} embed{{end}}{{if not .Base}} single{{end}}" data-component="{{.Component}}" data-scenario="{{.Scenario}}" data-intent="{{.Intent}}">
+{{if not .Embed}}<header class="top">
   <div class="top-row">
     <a class="round sc fe-back" href="/frontend">← Round {{.Round}}</a>
     <h1 class="fe-name">{{.Component}}</h1>
@@ -17,13 +17,13 @@
     </form>
   </div>
   <p class="fe-guide" data-guide>Hold <kbd data-alt-key>Alt (⌥ Option on Mac)</kbd> and click any part of either side to comment on it. The agent gets that part from both sides.</p>
-</header>
+</header>{{end}}
 <div id="error" role="alert" hidden></div>
 
 <main class="fe-body">
-  <h2 id="base-label" class="sc fe-label">Base</h2>
-  <h2 id="head-label" class="sc fe-label">Head (after the agent)</h2>
-  <iframe id="base" src="{{.Base}}" title="Base"></iframe>
+  {{with .Base}}<h2 id="base-label" class="sc fe-label">Base</h2>
+  <iframe id="base" src="{{.}}" title="Base"></iframe>{{end}}
+  <h2 id="head-label" class="sc fe-label">{{if .Base}}Head (after the agent){{else}}New in this change · only after{{end}}</h2>
   <iframe id="head" src="{{.Head}}" title="Head (after the agent)"></iframe>
   <ol id="rail">{{range .Notes}}<li><button type="button" data-action="select-note" data-n="{{.N}}">{{.N}}</button></li>{{end}}</ol>
   <aside class="margin fe-margin">

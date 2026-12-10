@@ -45,6 +45,20 @@ type sideChip struct {
 	Done, Changed bool
 }
 
+// sideChipOf è il riquadro di un lato: Done se ha voci e sono tutte approvate, Changed se ne ha ancora da approvare.
+func sideChipOf(label string, gs []group) sideChip {
+	entries, unapproved := 0, 0
+	for _, g := range gs {
+		for _, e := range g.Entries {
+			entries++
+			if e.State != "approved" {
+				unapproved++
+			}
+		}
+	}
+	return sideChip{Label: label, Done: entries > 0 && unapproved == 0, Changed: unapproved > 0}
+}
+
 // commentRow è un commento nel Recap: dove è scritto, cosa dice, e la pagina dove tornare.
 type commentRow struct{ ID, Where, Text, Href string }
 
@@ -60,7 +74,7 @@ func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	rd := recapOf(s.r, open, s.undoWindow)
+	rd := recapOf(s.r, open, s.undoWindow, s.frontendState())
 	rd.Failure = s.failed
 	if s.pending != nil {
 		rd.Pending = true
@@ -71,7 +85,7 @@ func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
 }
 
 // recapOf costruisce il Recap dai commenti aperti; il chiamante tiene s.mu.
-func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration) *recapData {
+func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration, fs feState) *recapData {
 	gs := pageGroups(r, open)
 	d := &recapData{
 		Round:         r.N,
@@ -88,19 +102,14 @@ func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration) *reca
 	d.VerdictLine = verdictLine(d.Verdict, len(open))
 	be, fe := r.Area.BE, r.Area.FE
 	d.HasBackend, d.HasFrontend = be, fe
-	entries := 0
-	for _, g := range gs {
-		entries += len(g.Entries)
-	}
-	backendChanged := be && entries > 0
 	d.Chips = []sideChip{
-		{Label: "BACKEND", Done: backendChanged && d.Unseen == unseenCount{}, Changed: backendChanged},
-		{Label: "FRONTEND", Changed: fe},
+		sideChipOf("BACKEND", sideGroups(gs, r.FrontendDir, sideBackend)),
+		sideChipOf("FRONTEND", sideGroups(gs, r.FrontendDir, sideFrontend)),
 	}
-	d.AllReviewed = recapCard(cards(r, open, 4)).State == "ok" && r.ReviewerError == ""
+	d.AllReviewed = recapCard(cards(r, open, 4, fs)).State == "ok" && r.ReviewerError == ""
 	d.Summary = summaryOf(r, gs)
 	for _, c := range open {
-		row := commentRow{ID: c.ID, Where: whereOf(r, c), Text: c.Text, Href: commentHref(gs, c)}
+		row := commentRow{ID: c.ID, Where: whereOf(r, c), Text: c.Text, Href: commentHref(r, gs, c)}
 		if c.Target.Kind == "element" {
 			d.Frontend = append(d.Frontend, row)
 		} else {
@@ -192,25 +201,30 @@ func whereOf(r *review.Round, c feedback.Comment) string {
 	return ref
 }
 
-// commentHref è la pagina dove il commento è stato scritto: il gruppo della modifica, o la pagina del componente.
-func commentHref(gs []group, c feedback.Comment) string {
-	switch c.Target.Kind {
-	case "element":
+// commentHref è la pagina dove il commento è stato scritto: la modifica del suo lato, o la pagina del componente.
+func commentHref(r *review.Round, gs []group, c feedback.Comment) string {
+	sides := []string{sideBackend, sideFrontend}
+	if c.Target.Kind == "element" {
 		if parts := strings.SplitN(c.Target.Ref, "|", 3); len(parts) >= 2 {
 			return "/fe/" + url.PathEscape(parts[0]) + "?scenario=" + url.QueryEscape(parts[1])
 		}
 		return "/frontend"
-	case "intent":
-		for i, g := range gs {
-			if g.Intent != nil && g.Intent.ID == c.Target.Ref {
-				return changeHref(i)
+	}
+	if c.Target.Kind == "intent" {
+		for _, side := range sides {
+			for i, g := range sideGroups(gs, r.FrontendDir, side) {
+				if g.Intent != nil && g.Intent.ID == c.Target.Ref {
+					return sideHref(side, i)
+				}
 			}
 		}
 	}
-	for i, g := range gs {
-		for _, e := range g.Entries {
-			if commented(e, []feedback.Comment{c}) {
-				return changeHref(i)
+	for _, side := range sides {
+		for i, g := range sideGroups(gs, r.FrontendDir, side) {
+			for _, e := range g.Entries {
+				if commented(e, []feedback.Comment{c}) {
+					return sideHref(side, i)
+				}
 			}
 		}
 	}

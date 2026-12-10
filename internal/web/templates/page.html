@@ -5,7 +5,7 @@
   </div>
   <div class="actions">
     {{if .Head.Secondary.Label}}<a class="btn" href="{{.Head.Secondary.Href}}">{{.Head.Secondary.Label}}</a>{{end}}
-    {{if .Head.Primary.Label}}{{if .Head.Primary.Href}}<a class="btn primary" href="{{.Head.Primary.Href}}">{{.Head.Primary.Label}}</a>{{else}}<button type="button" class="btn primary"{{with .Head.Primary.Group}} data-action="approve-group" data-group="{{.}}" data-round="{{$.Round}}" data-next="{{$.Head.Primary.Next}}"{{end}}>{{.Head.Primary.Label}}</button>{{end}}{{end}}
+    {{if .Head.Primary.Label}}{{if .Head.Primary.Href}}<a class="btn primary" href="{{.Head.Primary.Href}}">{{.Head.Primary.Label}}</a>{{else}}<button type="button" class="btn primary"{{with .Head.Primary.Group}} data-action="approve-group" data-group="{{.}}" data-side="{{$.Head.Primary.Side}}" data-round="{{$.Round}}" data-next="{{$.Head.Primary.Next}}"{{end}}>{{.Head.Primary.Label}}</button>{{end}}{{end}}
   </div>
 </header>
 {{with .Head.Tabs}}<nav class="subtabs" aria-label="Sections">{{range .}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}

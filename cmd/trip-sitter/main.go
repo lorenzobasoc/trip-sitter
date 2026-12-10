@@ -159,55 +159,11 @@ func runReview(ctx context.Context, dir string, hook bool, stdin io.Reader, stdo
 }
 
 // serveRound avvia le anteprime (se ci sono componenti), apre la UI e attende la decisione.
-// Le anteprime si fermano al ritorno. Errori di open sono solo avvisi su stderr.
+// Le anteprime si fermano al ritorno. Un'anteprima che non parte non ferma il giro: la card Frontend lo dice.
 func serveRound(ctx context.Context, dir string, r *review.Round, stderr io.Writer) (string, error) {
 	stateDir := filepath.Join(dir, ".trip-sitter")
-	pv := web.Previews{}
-	if len(r.Components) > 0 {
-		cfg, err := config.Load(dir)
-		if err != nil {
-			return "", err
-		}
-		baseDir, err := workspace.PrepareBase(dir, cfg)
-		if err != nil {
-			return "", err
-		}
-		comps := make(map[string]map[string]preview.Scenario, len(r.Components))
-		for _, c := range r.Components {
-			if comps[c], err = preview.LoadFixtures(stateDir, c); err != nil {
-				return "", err
-			}
-		}
-		logDir := filepath.Join(stateDir, "logs")
-		if err := os.MkdirAll(logDir, 0o755); err != nil {
-			return "", err
-		}
-		sides := []struct {
-			name, dir string
-			port      int
-			recorded  []model.Response
-		}{
-			{"base", filepath.Join(baseDir, cfg.Frontend.Dir), cfg.Frontend.Ports[0], r.Base},
-			{"head", filepath.Join(dir, cfg.Frontend.Dir), cfg.Frontend.Ports[1], r.Head},
-		}
-		urls := make([][2]string, len(r.Components))
-		for i, side := range sides {
-			if err := preview.WriteHarness(side.dir, comps, byRequest(side.recorded), r.Requests); err != nil {
-				return "", fmt.Errorf("anteprima %s: %w", side.name, err)
-			}
-			p, err := preview.Start(ctx, side.dir, side.port, filepath.Join(logDir, "preview-"+side.name+".log"))
-			if err != nil {
-				return "", fmt.Errorf("anteprima %s: %w", side.name, err)
-			}
-			defer func() { _ = p.Stop() }()
-			for j, c := range r.Components {
-				urls[j][i] = fmt.Sprintf("http://127.0.0.1:%d/?component=%s", side.port, c)
-			}
-		}
-		for j, c := range r.Components {
-			pv[c] = urls[j]
-		}
-	}
+	pv, stop := startPreviews(ctx, dir, r, stderr)
+	defer stop()
 	// La pagina si apre solo quando risponde: il server parte dentro web.Serve, dopo questa funzione.
 	go func() {
 		wctx, cancel := context.WithCancel(ctx)
@@ -223,6 +179,98 @@ func serveRound(ctx context.Context, dir string, r *review.Round, stderr io.Writ
 		}
 	}()
 	return web.Serve(ctx, stateDir, r, pv)
+}
+
+// startPreviews avvia l'anteprima di base e quella di head dei componenti toccati. Il base non riceve i componenti
+// nuovi: non esistono alla base, e il loro import farebbe fallire l'intera anteprima. stop ferma i processi.
+func startPreviews(ctx context.Context, dir string, r *review.Round, stderr io.Writer) (pv web.Previews, stop func()) {
+	pv, stop = web.Previews{}, func() {}
+	if len(r.Components) == 0 {
+		return pv, stop
+	}
+	stateDir := filepath.Join(dir, ".trip-sitter")
+	cfg, err := config.Load(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
+		return pv, stop
+	}
+	baseDir, err := workspace.PrepareBase(dir, cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
+		return pv, stop
+	}
+	isNew := map[string]bool{}
+	for _, a := range r.Affected {
+		isNew[a.Name] = a.New
+	}
+	var baseNames []string
+	for _, c := range r.Components {
+		if !isNew[c] {
+			baseNames = append(baseNames, c)
+		}
+	}
+	comps := func(names []string) (map[string]map[string]preview.Scenario, error) {
+		out := make(map[string]map[string]preview.Scenario, len(names))
+		for _, c := range names {
+			var err error
+			if out[c], err = preview.LoadFixtures(stateDir, c); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	headComps, err := comps(r.Components)
+	if err != nil {
+		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
+		return pv, stop
+	}
+	baseComps, err := comps(baseNames)
+	if err != nil {
+		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
+		return pv, stop
+	}
+	logDir := filepath.Join(stateDir, "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
+		return pv, stop
+	}
+	sides := []struct {
+		name, dir string
+		comps     map[string]map[string]preview.Scenario
+		port      int
+		recorded  []model.Response
+	}{
+		{"base", filepath.Join(baseDir, cfg.Frontend.Dir), baseComps, cfg.Frontend.Ports[0], r.Base},
+		{"head", filepath.Join(dir, cfg.Frontend.Dir), headComps, cfg.Frontend.Ports[1], r.Head},
+	}
+	var procs []func()
+	stop = func() {
+		for _, p := range procs {
+			p()
+		}
+	}
+	urls := make(map[string][2]string, len(r.Components))
+	for i, side := range sides {
+		if err := preview.WriteHarness(side.dir, side.comps, byRequest(side.recorded), r.Requests); err != nil {
+			fmt.Fprintf(stderr, "avviso: anteprima %s non avviata (%v)\n", side.name, err)
+			return pv, stop
+		}
+		p, err := preview.Start(ctx, side.dir, side.port, filepath.Join(logDir, "preview-"+side.name+".log"))
+		if err != nil {
+			fmt.Fprintf(stderr, "avviso: anteprima %s non avviata (%v)\n", side.name, err)
+			return pv, stop
+		}
+		procs = append(procs, func() { _ = p.Stop() })
+		for name := range side.comps {
+			u := urls[name]
+			u[i] = fmt.Sprintf("http://127.0.0.1:%d/?component=%s", side.port, name)
+			urls[name] = u
+		}
+	}
+	for name, u := range urls {
+		pv[name] = u
+	}
+	return pv, stop
 }
 
 // byRequest indicizza le risposte per RequestID.

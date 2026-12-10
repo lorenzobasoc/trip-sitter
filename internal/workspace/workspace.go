@@ -2,10 +2,14 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -86,14 +90,32 @@ func ChangedFiles(projectDir, baseRef string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return cleanFiles(tracked + untracked), nil
+}
+
+// AddedFiles elenca i file presenti in head e assenti alla base: tracciati aggiunti più i non tracciati.
+func AddedFiles(projectDir, baseRef string) ([]string, error) {
+	added, err := Git(projectDir, "diff", "--name-only", "--diff-filter=A", "-z", baseRef)
+	if err != nil {
+		return nil, err
+	}
+	untracked, err := Git(projectDir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return cleanFiles(added + untracked), nil
+}
+
+// cleanFiles divide una lista separata da NUL, toglie i file del tool, ordina e rimuove i doppi.
+func cleanFiles(nul string) []string {
 	var files []string
-	for _, f := range strings.Split(tracked+untracked, "\x00") {
+	for _, f := range strings.Split(nul, "\x00") {
 		if f != "" && !IsToolState(f) {
 			files = append(files, f)
 		}
 	}
 	slices.Sort(files)
-	return slices.Compact(files), nil
+	return slices.Compact(files)
 }
 
 // IsToolState dice se il percorso è stato del tool (.trip-sitter*).
@@ -115,14 +137,96 @@ func Classify(files []string, cfg config.Config) Area {
 	return a
 }
 
-// Components restituisce i nomi (senza estensione) dei .tsx sotto <Dir>/<Components>.
-func Components(changed []string, cfg config.Frontend) []string {
-	prefix := cfg.Dir + "/" + cfg.Components + "/"
-	var names []string
+// Affected è un componente toccato dal giro: modificato, nuovo (solo in head) o che importa un .ts/.tsx modificato (Via).
+type Affected struct {
+	Name, File, Via string
+	New             bool
+}
+
+// importRe cattura i percorsi relativi di import, export from, import() e import 'x'.
+var importRe = regexp.MustCompile(`(?:from|import)\s*\(?\s*['"](\.{1,2}/[^'"]+)['"]`)
+
+// AffectedComponents restituisce i componenti sotto <Dir>/<Components> che il giro tocca: quelli modificati o nuovi,
+// e quelli che importano (anche a più livelli) un .ts o .tsx modificato. Si legge head da projectDir.
+func AffectedComponents(projectDir string, changed, added []string, cfg config.Frontend) ([]Affected, error) {
+	changedTS := map[string]bool{}
 	for _, f := range changed {
-		if strings.HasPrefix(f, prefix) && strings.HasSuffix(f, ".tsx") {
-			names = append(names, strings.TrimSuffix(filepath.Base(f), ".tsx"))
+		if isTS(f) {
+			changedTS[f] = true
 		}
 	}
-	return names
+	compRoot := path.Join(cfg.Dir, cfg.Components)
+	var files []string
+	err := filepath.WalkDir(filepath.Join(projectDir, filepath.FromSlash(compRoot)), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(p, ".tsx") {
+			rel, _ := filepath.Rel(projectDir, p)
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(files)
+	var out []Affected
+	for _, f := range files {
+		a := Affected{Name: strings.TrimSuffix(path.Base(f), ".tsx"), File: f, New: slices.Contains(added, f)}
+		switch {
+		case a.New, slices.Contains(changed, f):
+		default:
+			a.Via = reachesChanged(projectDir, f, changedTS, map[string]bool{})
+			if a.Via == "" {
+				continue
+			}
+		}
+		out = append(out, a)
+	}
+	return out, nil
 }
+
+// reachesChanged cerca in profondità, sugli import relativi di file, il primo .ts/.tsx modificato raggiungibile: "" se nessuno.
+func reachesChanged(projectDir, file string, changedTS, seen map[string]bool) string {
+	if seen[file] {
+		return ""
+	}
+	seen[file] = true
+	data, err := os.ReadFile(filepath.Join(projectDir, filepath.FromSlash(file)))
+	if err != nil {
+		return ""
+	}
+	for _, m := range importRe.FindAllStringSubmatch(string(data), -1) {
+		target := resolveImport(projectDir, path.Dir(file), m[1])
+		if target == "" {
+			continue
+		}
+		if changedTS[target] {
+			return target
+		}
+		if via := reachesChanged(projectDir, target, changedTS, seen); via != "" {
+			return via
+		}
+	}
+	return ""
+}
+
+// resolveImport trova il file di un import relativo tra .ts e .tsx; "" se non esiste.
+func resolveImport(projectDir, dir, spec string) string {
+	base := path.Join(dir, spec)
+	for _, cand := range []string{base, base + ".ts", base + ".tsx"} {
+		if !isTS(cand) {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(projectDir, filepath.FromSlash(cand))); err == nil && info.Mode().IsRegular() {
+			return cand
+		}
+	}
+	return ""
+}
+
+func isTS(f string) bool { return strings.HasSuffix(f, ".ts") || strings.HasSuffix(f, ".tsx") }

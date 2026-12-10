@@ -64,6 +64,37 @@ func TestWriteHarness(t *testing.T) {
 	}
 }
 
+// TestBaseHarnessOmitsNewComponent: il componente nuovo esiste solo in head. Il harness di base lo esclude (il chiamante
+// filtra), quindi non importa il suo file, e gli altri componenti restano; quello di head li importa tutti.
+func TestBaseHarnessOmitsNewComponent(t *testing.T) {
+	cart := map[string]Scenario{"pieno": {"items": []any{}}}
+	all := map[string]map[string]Scenario{"Cart": cart, "DateFilter": {"default": {}}}
+	base := t.TempDir()
+	if err := WriteHarness(base, map[string]map[string]Scenario{"Cart": cart}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	head := t.TempDir()
+	if err := WriteHarness(head, all, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	read := func(dir string) string {
+		data, err := os.ReadFile(filepath.Join(dir, ".trip-sitter-preview", "entry.tsx"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if b := read(base); strings.Contains(b, "DateFilter") || !strings.Contains(b, "../src/components/Cart") {
+		t.Errorf("harness di base: DateFilter escluso e Cart presente, got:\n%s", b)
+	}
+	if h := read(head); !strings.Contains(h, "../src/components/DateFilter") || !strings.Contains(h, "../src/components/Cart") {
+		t.Errorf("harness di head: voleva DateFilter e Cart, got:\n%s", h)
+	}
+	if !strings.Contains(read(base), "ts-snapshot") {
+		t.Error("entry.tsx senza il messaggio ts-snapshot")
+	}
+}
+
 func TestPreviewServes(t *testing.T) {
 	testutil.RequireDeps(t)
 	frontendDir := filepath.Join(testutil.NewSampleRepo(t), "frontend")

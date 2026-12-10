@@ -42,6 +42,7 @@ var stateLabels = map[string]string{
 type Action struct {
 	Label, Href string
 	Group, Next string
+	Side        string // lato del gruppo: backend o frontend
 }
 
 // Tab è una scheda sotto il titolo.
@@ -63,11 +64,12 @@ func sidesOf(r *review.Round) (be, fe bool) { return r.Area.BE, r.Area.FE }
 
 // cards restituisce sempre quattro card; active è il numero (1-4) della pagina corrente.
 // Legge i dati che approve modifica: il chiamante tiene s.mu.
-func cards(r *review.Round, open []feedback.Comment, active int) []Card {
+func cards(r *review.Round, open []feedback.Comment, active int, fs feState) []Card {
+	gs := pageGroups(r, open)
 	cs := []Card{
 		testCard(evidence.ParseTests(r.Commands)),
-		backendCard(r, open),
-		frontendCard(r),
+		backendCard(r, sideGroups(gs, r.FrontendDir, sideBackend)),
+		frontendCard(r, sideGroups(gs, r.FrontendDir, sideFrontend), fs),
 	}
 	cs = append(cs, recapCard(cs))
 	for i := range cs {
@@ -107,14 +109,13 @@ func testCard(runs []evidence.TestRun) Card {
 }
 
 // backendCard: fail se il lato after non risponde o ha uno status ≥ 500 non approvato; none se nessun gruppo ha voci;
-// review se restano gruppi aperti.
-func backendCard(r *review.Round, open []feedback.Comment) Card {
+// review se restano gruppi aperti. gs sono i gruppi del backend.
+func backendCard(r *review.Round, gs []group) Card {
 	be, _ := sidesOf(r)
 	if !be {
 		return Card{N: 2, Title: "BACKEND", State: "none", Big: "0 changes"}
 	}
 	c := Card{N: 2, Title: "BACKEND", Href: "/backend"}
-	gs := pageGroups(r, open)
 	n := openGroups(gs)
 	switch {
 	case headDown(r):
@@ -136,16 +137,33 @@ func hasEntries(gs []group) bool {
 	return slices.ContainsFunc(gs, func(g group) bool { return len(g.Entries) > 0 })
 }
 
-// frontendCard: review se ci sono componenti toccati, o se il frontend è cambiato senza componenti da contare.
-// Le anteprime non sono ancora collegate (Task 6).
-func frontendCard(r *review.Round) Card {
+// frontendCard: fail se ci sono componenti toccati e nessuna anteprima parte; review se restano gruppi aperti,
+// un componente senza scenari o un confronto da fare; none senza voci né componenti. gs sono i gruppi del frontend.
+func frontendCard(r *review.Round, gs []group, fs feState) Card {
 	_, fe := sidesOf(r)
 	if !fe {
 		return Card{N: 3, Title: "FRONTEND", State: "none", Big: "0 changes"}
 	}
-	c := Card{N: 3, Title: "FRONTEND", Href: "/frontend", State: "review", Big: "to review"}
-	if n := len(r.Components); n > 0 {
-		c.Big = counted(n, "change")
+	c := Card{N: 3, Title: "FRONTEND", Href: "/frontend"}
+	n := openGroups(gs)
+	noScenarios, pending := false, false
+	for _, a := range r.Affected {
+		noScenarios = noScenarios || fs.NoScenarios[a.Name]
+		pending = pending || !a.New && componentState(a, fs.Visual[a.Name]) == "pending" && !fs.NoScenarios[a.Name]
+	}
+	switch {
+	case len(r.Components) > 0 && !fs.Previews:
+		c.State, c.Big = "fail", "no preview"
+	case n > 0:
+		c.State, c.Big = "review", counted(n, "change")
+	case noScenarios:
+		c.State, c.Big = "review", "no scenarios"
+	case pending:
+		c.State, c.Big = "review", "to compare"
+	case !hasEntries(gs) && len(r.Components) == 0:
+		c.State, c.Big = "none", "0 changes"
+	default:
+		c.State, c.Big = "ok", "approved"
 	}
 	return c
 }

@@ -65,6 +65,18 @@ function overlay(css: string): HTMLDivElement {
   return el;
 }
 
+// snapshot è l'HTML di #root senza gli attributi data-ts-*: serve al confronto prima/dopo.
+function snapshot(): string {
+  if (!root) return '';
+  const copy = root.cloneNode(true) as HTMLElement;
+  for (const el of [copy, ...Array.from(copy.querySelectorAll('*'))]) {
+    for (const attr of Array.from(el.attributes)) {
+      if (attr.name.startsWith('data-ts')) el.removeAttribute(attr.name);
+    }
+  }
+  return copy.innerHTML;
+}
+
 function lookup(selector: string | null): Element | null {
   if (!selector) return null;
   try {
@@ -182,16 +194,18 @@ window.addEventListener('message', event => {
   } else if (msg?.type === 'ts-pins') {
     pins = msg.pins ?? [];
     paintPins();
+  } else if (msg?.type === 'ts-snapshot') {
+    window.parent.postMessage({ type: 'ts-snapshot-result', id: msg.id, html: snapshot() }, '*');
   }
 });
 
+const root = document.getElementById('root');
 const params = new URLSearchParams(window.location.search);
 const componentName = params.get('component') ?? Object.keys(components)[0];
 const scenarioSet = scenarios[componentName] ?? {};
 const scenarioName = params.get('scenario') ?? Object.keys(scenarioSet)[0] ?? 'default';
 const Component = components[componentName] as ComponentType<any> | undefined;
 const props = scenarioSet[scenarioName] ?? scenarioSet.default ?? {};
-const root = document.getElementById('root');
 if (Component && root) {
   // Overlay e pin sono fuori da #root, quindi le loro modifiche non fanno scattare l'observer.
   new MutationObserver(scheduleRefresh).observe(root, { childList: true, subtree: true, attributes: true, characterData: true });

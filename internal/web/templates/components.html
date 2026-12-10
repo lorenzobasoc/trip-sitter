@@ -1,0 +1,28 @@
+{{define "components"}}<section class="touched">
+  <div class="touched-head">
+    <h2 class="section-title">Touched components</h2>
+    <ul class="legend" aria-label="Legend">
+      <li data-state="changed">looks different</li>
+      <li data-state="new">new</li>
+      <li data-state="same">no visual change</li>
+    </ul>
+  </div>
+  <div class="comp-cards">
+    {{range .Cards}}<a class="comp-card" data-state="{{.State}}" href="{{.Href}}"{{if .Selected}} aria-current="true"{{end}}>
+      <span class="comp-file">{{if .Selected}}▼ {{end}}{{.Name}}.tsx</span>
+      <span class="comp-label">{{.Label}}</span>
+      <span class="comp-why">{{.Why}}</span>
+      <span class="comp-count">{{with .Count}}{{.}}{{end}}</span>
+    </a>
+    {{else}}<p class="empty">No frontend component in this round.</p>
+    {{end}}
+  </div>
+</section>
+{{with .Selected}}<section class="compare-block" data-state="{{.State}}">
+  <div class="compare-head">
+    <h2 class="compare-title"><span class="caret">&gt;</span> {{.Name}}</h2>
+    <span class="compare-sub">before and after · same scenario</span>
+    {{with $.Tabs}}<nav class="scenarios" aria-label="Scenario">{{range .}}<a class="scenario-tab" href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</nav>{{end}}
+  </div>
+  {{with .Embed}}<iframe class="compare-frame" src="{{.}}" title="{{$.Selected.Name}} before and after"></iframe>{{else}}<p class="compare-note">{{.Note}}</p>{{end}}
+</section>{{end}}{{end}}

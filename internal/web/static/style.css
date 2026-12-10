@@ -555,3 +555,12 @@ dialog .dlg-actions { display: flex; gap: 10px; justify-content: flex-end; margi
     border-bottom: 1px solid var(--rubric);
   }
 }
+
+/* Confronto in linea nella pagina Changes: niente cornice, tema scuro della review. */
+.fe-page.embed { height: 100vh; background: #040905; color: #8be9a0; }
+.fe-page.single .fe-body {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "hh m" "hf m" "rail m";
+}
+.fe-page.single #base, .fe-page.single #base-label { display: none; }

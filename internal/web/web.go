@@ -40,7 +40,7 @@ const addr = "127.0.0.1:18100"
 // Previews: componente → [URL base, URL head] dell'anteprima.
 type Previews map[string][2]string
 
-//go:embed templates/fe.html templates/shell.html templates/page.html templates/change.html templates/recap.html
+//go:embed templates/fe.html templates/shell.html templates/page.html templates/change.html templates/recap.html templates/components.html
 var templatesFS embed.FS
 
 //go:embed static
@@ -48,7 +48,7 @@ var staticFS embed.FS
 
 var (
 	feTmpl    = template.Must(template.ParseFS(templatesFS, "templates/fe.html"))
-	shellTmpl = template.Must(template.New("shell").Funcs(template.FuncMap{"counted": counted, "unseenText": unseenText}).ParseFS(templatesFS, "templates/shell.html", "templates/page.html", "templates/change.html", "templates/recap.html")).Lookup("shell")
+	shellTmpl = template.Must(template.New("shell").Funcs(template.FuncMap{"counted": counted, "unseenText": unseenText}).ParseFS(templatesFS, "templates/shell.html", "templates/page.html", "templates/change.html", "templates/recap.html", "templates/components.html")).Lookup("shell")
 )
 
 var errUnknownTarget = errors.New("unknown target")
@@ -89,7 +89,8 @@ type server struct {
 	mu         sync.Mutex // protegge done, pending, failed e la scrittura della decisione
 	done       bool       // la decisione è stata consegnata: il round è chiuso
 	pending    *pendingDecision
-	failed     string // ultimo errore di consegna: il round resta aperto finché l'utente non riprova
+	failed     string                     // ultimo errore di consegna: il round resta aperto finché l'utente non riprova
+	visual     map[string]map[string]bool // confronto prima/dopo per componente e scenario, da POST /api/visual
 }
 
 // pendingDecision è un "approved" dentro la finestra di annullamento: keys e refs sono le voci aperte da approvare alla scadenza.
@@ -105,7 +106,7 @@ func Handler(stateDir string, r *review.Round, pv Previews, decided chan<- strin
 }
 
 func newServer(stateDir string, r *review.Round, pv Previews, decided chan<- string) *server {
-	return &server{stateDir: stateDir, project: filepath.Base(filepath.Dir(stateDir)), branch: branchOf(stateDir), r: r, pv: pv, decided: decided, undoWindow: 10 * time.Second}
+	return &server{stateDir: stateDir, project: filepath.Base(filepath.Dir(stateDir)), branch: branchOf(stateDir), r: r, pv: pv, decided: decided, undoWindow: 10 * time.Second, visual: map[string]map[string]bool{}}
 }
 
 func (s *server) routes() http.Handler {
@@ -128,6 +129,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/decision", s.decision)
 	mux.HandleFunc("GET /api/decision", s.getDecision)
 	mux.HandleFunc("POST /api/decision/undo", s.undo)
+	mux.HandleFunc("POST /api/visual", s.postVisual)
+	mux.HandleFunc("GET /api/visual", s.getVisual)
 	return mux
 }
 
@@ -217,11 +220,13 @@ type shellData struct {
 
 // pageBody è il corpo di una pagina, oltre al titolo: ogni pagina valorizza solo il suo campo.
 type pageBody struct {
-	Tests  *testsPage  // solo la pagina Tests
-	Map    *mapPage    // solo la pagina Endpoint map
-	Change *changePage // solo la pagina Backend › Changes
-	Recap  *recapData  // solo la pagina Recap: la sua barra di decisione sostituisce la riga di prompt
-	Prompt string      // testo della riga di prompt in basso
+	Tests      *testsPage      // solo la pagina Tests
+	Map        *mapPage        // solo la pagina Endpoint map
+	Change     *changePage     // solo le pagine Changes dei due lati
+	Components *componentsPage // solo la pagina Frontend › Components
+	Recap      *recapData      // solo la pagina Recap: la sua barra di decisione sostituisce la riga di prompt
+	Prompt     string          // testo della riga di prompt in basso
+	Visual     []visualJob     // confronti prima/dopo ancora da fare: il browser li esegue e ricarica la pagina
 }
 
 // page rende una pagina della shell; active è il numero (1-4) della card corrente.
@@ -233,7 +238,7 @@ func (s *server) page(w http.ResponseWriter, title string, active int, head Head
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	cs := cards(s.r, open, active)
+	cs := cards(s.r, open, active, s.frontendState())
 	round := s.r.N
 	s.mu.Unlock()
 	if head.Title != "" && head.Primary.Label == "" { // il Recap non ha titolo: la sua unica azione è la barra di decisione
@@ -329,7 +334,8 @@ func (s *server) backend(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	cp, ok := changePageOf(s.r, pageGroups(s.r, open), open, req.URL.Query().Get("change"))
+	gs := sideGroups(pageGroups(s.r, open), s.r.FrontendDir, sideBackend)
+	cp, ok := changePageOf(s.r, sideBackend, gs, open, req.URL.Query().Get("change"))
 	prompt := ""
 	if cp != nil && !cp.Empty {
 		prompt = fmt.Sprintf("%s written · %s still to review", counted(len(open), "comment"), counted(unapprovedChanges(s.r, open), "difference"))
@@ -346,7 +352,7 @@ func (s *server) backend(w http.ResponseWriter, req *http.Request) {
 	default:
 		head.Title = fmt.Sprintf("Change %d of %d · %s", cp.Pos, cp.Total, cp.Title)
 		head.Subtitle = "See what changed, then approve it or write what needs fixing."
-		head.Primary = Action{Label: "APPROVE AND NEXT ▶", Group: cp.Letter, Next: cp.Next}
+		head.Primary = Action{Label: "APPROVE AND NEXT ▶", Group: cp.Letter, Next: cp.Next, Side: sideBackend}
 		head.Secondary = Action{Label: "SKIP FOR NOW", Href: cp.Next}
 	}
 	s.page(w, "Backend", 2, head, pageBody{Change: cp, Prompt: prompt})
@@ -355,7 +361,7 @@ func (s *server) backend(w http.ResponseWriter, req *http.Request) {
 // unapprovedChanges conta le Key delle change ancora da approvare (una per Key).
 func unapprovedChanges(r *review.Round, open []feedback.Comment) int {
 	n := 0
-	for _, g := range pageGroups(r, open) {
+	for _, g := range sideGroups(pageGroups(r, open), r.FrontendDir, sideBackend) {
 		for _, e := range g.Entries {
 			if e.Kind == "change" && e.State != "approved" {
 				n++
@@ -392,22 +398,6 @@ func mapOf(r *review.Round, endpoint string) *mapPage {
 	return p
 }
 
-func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
-	if _, fe := s.sides(); !fe {
-		http.NotFound(w, req)
-		return
-	}
-	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend", Active: true}, {Label: "Components", Href: "/frontend/components"}}}, pageBody{})
-}
-
-func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
-	if _, fe := s.sides(); !fe {
-		http.NotFound(w, req)
-		return
-	}
-	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}}, pageBody{})
-}
-
 func commandOf(c evidence.Command) commandView {
 	esito := "exit code not reported"
 	if c.ExitCode != nil {
@@ -428,10 +418,12 @@ type feData struct {
 	Component string
 	Scenario  string
 	Scenarios []string
-	Base      string
+	Base      string // vuoto: componente nuovo, solo head a tutta larghezza
 	Head      string
 	Round     int
 	Notes     []elementNote
+	Embed     bool   // ?embed=1: dentro la pagina Changes, senza cornice e navigazione
+	Intent    string // ?intent=: l'intento in cui è aperto il confronto, passato ai commenti
 }
 
 func (s *server) fe(w http.ResponseWriter, req *http.Request) {
@@ -466,23 +458,29 @@ func (s *server) fe(w http.ResponseWriter, req *http.Request) {
 		notes = append(notes, elementNote{N: len(notes) + 1, Side: side, Selector: selector, Text: c.Text})
 	}
 	suffix := "&scenario=" + url.QueryEscape(scenario)
-	s.render(w, feTmpl, feData{
+	d := feData{
 		Component: name,
 		Scenario:  scenario,
 		Scenarios: names,
-		Base:      urls[0] + suffix,
 		Head:      urls[1] + suffix,
 		Round:     s.r.N,
 		Notes:     notes,
-	})
+		Embed:     req.URL.Query().Get("embed") == "1",
+		Intent:    req.URL.Query().Get("intent"),
+	}
+	if urls[0] != "" {
+		d.Base = urls[0] + suffix
+	}
+	s.render(w, feTmpl, d)
 }
 
-// approve approva una change (key) o tutte le voci di un gruppo (group) che non hanno un commento aperto.
+// approve approva una change (key) o le voci di un gruppo (group) del lato (side) che non hanno un commento aperto.
 // Il gruppo è riferito al round mostrato (round): se non è più quello attuale il click è vecchio, 409.
 func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 	var body struct {
 		Key   string `json:"key"`
 		Group string `json:"group"`
+		Side  string `json:"side"`
 		Round int    `json:"round"`
 	}
 	if !decodeBody(w, req, &body) {
@@ -500,12 +498,17 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, fmt.Sprintf("round %d is not the current round %d", body.Round, s.r.N), http.StatusConflict)
 			return
 		}
+		if body.Side != sideBackend && body.Side != sideFrontend {
+			http.Error(w, "side must be backend or frontend", http.StatusBadRequest)
+			return
+		}
 		open, err := feedback.Open(s.stateDir)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if keys, refs, err = s.groupEntries(body.Group, open); errors.Is(err, errUnknownGroup) {
+		gs := sideGroups(pageGroups(s.r, open), s.r.FrontendDir, body.Side)
+		if keys, refs, err = groupEntries(gs, body.Group, open); errors.Is(err, errUnknownGroup) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		} else if err != nil {
@@ -528,9 +531,8 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 
 var errUnknownGroup = errors.New("unknown group")
 
-// groupEntries elenca le Key e le chiavi di approvazione delle voci del gruppo letter che non hanno un commento aperto; il chiamante tiene s.mu.
-func (s *server) groupEntries(letter string, open []feedback.Comment) (keys, refs []string, err error) {
-	gs := pageGroups(s.r, open)
+// groupEntries elenca le Key e le chiavi di approvazione delle voci del gruppo letter di gs che non hanno un commento aperto.
+func groupEntries(gs []group, letter string, open []feedback.Comment) (keys, refs []string, err error) {
 	i := slices.IndexFunc(gs, func(g group) bool { return g.Letter == letter })
 	if i < 0 {
 		return nil, nil, errUnknownGroup
@@ -627,6 +629,7 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 		Text     string          `json:"text"`
 		BaseHTML string          `json:"base_html"` // solo element: l'iframe non lo mette nel target
 		HeadHTML string          `json:"head_html"`
+		IntentID string          `json:"intent_id"` // solo element: il confronto è aperto dentro un intento
 	}
 	if !decodeBody(w, req, &body) {
 		return
@@ -651,6 +654,9 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if body.IntentID != "" && body.Target.Kind == "element" {
+		ev["intent_id"] = body.IntentID
 	}
 	saved, err := feedback.Add(s.stateDir, feedback.Comment{Round: s.r.N, Target: body.Target, Text: text, Evidence: ev})
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"trip-sitter/internal/intent"
 
 	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/feedback"
@@ -31,7 +32,7 @@ func recapFor(t *testing.T, r *review.Round, stateDir string) *recapData {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return recapOf(r, open, time.Second)
+	return recapOf(r, open, time.Second, feState{})
 }
 
 func TestRecapListsCommentsBySide(t *testing.T) {
@@ -164,6 +165,7 @@ func TestCardFourLabelReady(t *testing.T) {
 func TestRecapNotAllReviewed(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Area.BE, r.Area.FE = true, true
+	r.Undeclared = append(r.Undeclared, intent.Hunk{File: "frontend/src/components/Cart.tsx", Start: 12, End: 14, Text: "+const [coupon, setCoupon] = useState(\"\")"})
 	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/recap", "").Body.String()
 	if strings.Contains(body, "ALL GOOD") || !strings.Contains(body, "NOT ALL REVIEWED") {
 		t.Fatal("con modifiche da guardare il Recap dice ALL GOOD")
@@ -183,7 +185,7 @@ func TestRecapAllGoodWhenEverythingApproved(t *testing.T) {
 	r.Commands = []evidence.Command{{Command: "pytest -q", ExitCode: &ok, Stdout: "3 passed in 0.42s\n"}}
 	h := Handler(stateDir, r, nil, make(chan string, 1))
 	for _, g := range []string{"A", "X"} {
-		if rec := do(t, h, http.MethodPost, "/api/approve", fmt.Sprintf(`{"group":%q,"round":1}`, g)); rec.Code != http.StatusNoContent {
+		if rec := do(t, h, http.MethodPost, "/api/approve", fmt.Sprintf(`{"group":%q,"side":"backend","round":1}`, g)); rec.Code != http.StatusNoContent {
 			t.Fatalf("approve %s = %d: %s", g, rec.Code, rec.Body.String())
 		}
 	}

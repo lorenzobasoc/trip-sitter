@@ -14,12 +14,13 @@ function frame(side) {
   return document.getElementById(side);
 }
 
+// Un componente nuovo non ha il lato base: la sua iframe non c'è, e i messaggi per lui non vanno da nessuna parte.
 function sideOf(source) {
-  return ["base", "head"].find((side) => frame(side).contentWindow === source) ?? "";
+  return ["base", "head"].find((side) => frame(side)?.contentWindow === source) ?? "";
 }
 
 function post(side, msg) {
-  frame(side).contentWindow.postMessage(msg, "*");
+  frame(side)?.contentWindow?.postMessage(msg, "*");
 }
 
 function postBoth(msg) {
@@ -86,6 +87,7 @@ async function refresh() {
 // lookup chiede all'altro lato l'elemento con lo stesso selettore; senza risposta entro il timeout vale null.
 function lookup(side, selector) {
   const id = ++lookupSeq;
+  if (!frame(side)) return Promise.resolve(null);
   return new Promise((resolve) => {
     const done = (html) => {
       clearTimeout(timer);
@@ -158,6 +160,7 @@ composer.addEventListener("submit", async (e) => {
     text: composer.elements.text.value,
     base_html: htmls.base ?? "",
     head_html: htmls.head ?? "",
+    intent_id: body.dataset.intent ?? "",
   });
   save.disabled = false;
   if (!ok) return;
@@ -179,7 +182,9 @@ document.addEventListener("click", (e) => {
   if (note) postBoth({ type: "ts-select", selector: note.selector });
 });
 
-document.querySelector(".fe-scenario select").addEventListener("change", (e) => e.target.form.submit());
+// Nel confronto in linea (embed) non ci sono la barra con lo scenario né il testo del tasto: i controlli sono opzionali.
+document.querySelector(".fe-scenario select")?.addEventListener("change", (e) => e.target.form.submit());
 
 // Su Mac il tasto si chiama Option; senza JS resta il testo del server.
-document.querySelector("[data-alt-key]").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌥ Option" : "Alt";
+const altKey = document.querySelector("[data-alt-key]");
+if (altKey) altKey.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌥ Option" : "Alt";

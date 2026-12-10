@@ -44,13 +44,17 @@ type Round struct {
 	ByIntent   map[string][]intent.Hunk `json:"by_intent"`
 	Undeclared []intent.Hunk            `json:"undeclared"`
 	Intents    []intent.Intent          `json:"intents"`
-	Components []string                 `json:"components"`
-	Decision   string                   `json:"decision"`  // "" | "approved" | "sent_back"
-	Commands   []evidence.Command       `json:"commands"`  // comandi Bash dell'agente dal giro precedente
-	Findings   []reviewer.Finding       `json:"findings"`  // segnalazioni del revisore AI
-	Missed     []string                 `json:"missed"`    // Key delle change alte/medie che nessuna segnalazione cita
-	Untested   []string                 `json:"untested"`  // template di head che nessuna richiesta raggiunge
-	Endpoints  []string                 `json:"endpoints"` // template OpenAPI di head
+	Components []string                 `json:"components"` // nomi dei componenti toccati, anche indiretti (da Affected)
+	Affected   []workspace.Affected     `json:"affected"`
+	// FrontendDir e BackendDir: le cartelle dei due lati; un hunk o una segnalazione sotto FrontendDir è frontend, il resto backend.
+	FrontendDir string             `json:"frontend_dir"`
+	BackendDir  string             `json:"backend_dir"`
+	Decision    string             `json:"decision"`  // "" | "approved" | "sent_back"
+	Commands    []evidence.Command `json:"commands"`  // comandi Bash dell'agente dal giro precedente
+	Findings    []reviewer.Finding `json:"findings"`  // segnalazioni del revisore AI
+	Missed      []string           `json:"missed"`    // Key delle change alte/medie che nessuna segnalazione cita
+	Untested    []string           `json:"untested"`  // template di head che nessuna richiesta raggiunge
+	Endpoints   []string           `json:"endpoints"` // template OpenAPI di head
 	// IgnoredImports: hunk non dichiarati fatti solo di import, scartati prima della pagina.
 	IgnoredImports int `json:"ignored_imports"`
 	// ApprovedRefs: voci non-change approvate con il loro gruppo: chiavi legate al contenuto (HunkKey, FindingKey, UntestedKey).
@@ -73,7 +77,20 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 	if err != nil {
 		return nil, err
 	}
-	r := &Round{CreatedAt: time.Now(), Area: workspace.Classify(files, cfg), Components: workspace.Components(files, cfg.Frontend)}
+	added, err := workspace.AddedFiles(projectDir, cfg.BaseRef)
+	if err != nil {
+		return nil, err
+	}
+	affected, err := workspace.AffectedComponents(projectDir, files, added, cfg.Frontend)
+	if err != nil {
+		return nil, err
+	}
+	r := &Round{CreatedAt: time.Now(), Area: workspace.Classify(files, cfg), Affected: affected, FrontendDir: cfg.Frontend.Dir, BackendDir: cfg.Backend.Dir}
+	for _, a := range affected {
+		if !slices.Contains(r.Components, a.Name) {
+			r.Components = append(r.Components, a.Name)
+		}
+	}
 	hunks, err := intent.ChangedHunks(projectDir, cfg.BaseRef)
 	if err != nil {
 		return nil, err

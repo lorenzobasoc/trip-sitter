@@ -23,21 +23,27 @@ import (
 	"trip-sitter/internal/workspace"
 )
 
-// Pagine del componente Cart: base senza sconto, head con la riga "Loyalty −10%" in più.
+// Pagine finte delle anteprime: il corpo sta in #root e lo script risponde a ts-snapshot come l'harness vero.
+const snapshotScript = `<script>window.addEventListener("message",function(e){if(e.data&&e.data.type==="ts-snapshot"){parent.postMessage({type:"ts-snapshot-result",id:e.data.id,html:document.getElementById("root").innerHTML},"*")}});</script>`
+
+func fakePage(body string) string {
+	return `<!doctype html><meta charset="utf-8"><title>Preview</title><div id="root">` + body + `</div>` + snapshotScript
+}
+
+// Cart: base senza sconto, head con la riga "Loyalty −10%" in più (diverso: prima/dopo).
+// TripList: identico nei due lati (nessun cambio visivo). DateFilter: solo in head.
 const (
-	cartBase = `<!doctype html><meta charset="utf-8"><title>Cart</title>
-<h1>Cart</h1>
+	cartBaseBody = `<h1>Cart</h1>
 <ul><li>Espresso <span>€ 60.00</span></li><li>Croissant <span>€ 40.00</span></li></ul>
 <p>Total <strong>€ 100.00</strong></p>
-<button class="pay">Pay</button>
-`
-	cartHead = `<!doctype html><meta charset="utf-8"><title>Cart</title>
-<h1>Cart</h1>
+<button class="pay">Pay</button>`
+	cartHeadBody = `<h1>Cart</h1>
 <ul><li>Espresso <span>€ 60.00</span></li><li>Croissant <span>€ 40.00</span></li></ul>
 <p>Loyalty −10%</p>
 <p>Total <strong>€ 90.00</strong></p>
-<button class="pay">Pay</button>
-`
+<button class="pay">Pay</button>`
+	tripListBody   = `<ul><li>Lisbon · Mar 12-19</li><li>Porto · Apr 2-5</li></ul>`
+	dateFilterBody = `<label>From <input value="2026-03-01"></label>`
 )
 
 // TestManualServeFixture serve la review con dati realistici su 127.0.0.1:18100 finché non si fa Ctrl-C.
@@ -45,8 +51,13 @@ const (
 // Esecuzione: go test -tags manual -run TestManualServeFixture -timeout 0 ./internal/web/
 func TestManualServeFixture(t *testing.T) {
 	pages := http.NewServeMux()
-	pages.HandleFunc("GET /base", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, cartBase) })
-	pages.HandleFunc("GET /head", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, cartHead) })
+	for route, body := range map[string]string{
+		"GET /base": cartBaseBody, "GET /head": cartHeadBody,
+		"GET /triplist-base": tripListBody, "GET /triplist-head": tripListBody,
+		"GET /datefilter-head": dateFilterBody,
+	} {
+		pages.HandleFunc(route, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, fakePage(body)) })
+	}
 	pln, err := net.Listen("tcp", "127.0.0.1:18101")
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +70,15 @@ func TestManualServeFixture(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(stateDir, "fixtures", "Cart", "pieno.json"), []byte(`{"items":[{"price":100}]}`), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	// DateFilter e TripList hanno scenari; DateFilter esiste solo in head, quindi le sue fixture non servono alla base.
+	for _, f := range []string{"DateFilter/full.json", "DateFilter/empty.json", "TripList/lisbona.json", "TripList/vuoto.json"} {
+		if err := os.MkdirAll(filepath.Join(stateDir, "fixtures", filepath.Dir(f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stateDir, "fixtures", f), []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	const callsHead = `[{"method":"GET","url":"/rate","status":200},{"method":"GET","url":"/rate","status":200}]`
@@ -87,9 +107,16 @@ func TestManualServeFixture(t *testing.T) {
 	now := time.Now()
 
 	r := &review.Round{
-		N:         3,
-		CreatedAt: now,
-		Area:      workspace.Area{BE: true, FE: true},
+		N:           3,
+		CreatedAt:   now,
+		Area:        workspace.Area{BE: true, FE: true},
+		FrontendDir: "frontend",
+		BackendDir:  "backend",
+		Affected: []workspace.Affected{
+			{Name: "Cart", File: "frontend/src/components/Cart.tsx"},
+			{Name: "DateFilter", File: "frontend/src/components/DateFilter.tsx", New: true},
+			{Name: "TripList", File: "frontend/src/components/TripList.tsx", Via: "frontend/src/hooks/useTrips.ts"},
+		},
 		Requests: []model.Request{
 			{ID: "r001", Method: "POST", Path: "/cart/total"},
 			{ID: "r002", Method: "POST", Path: "/cart/total"},
@@ -118,8 +145,10 @@ func TestManualServeFixture(t *testing.T) {
 		Intents: []intent.Intent{
 			{ID: "loyalty-discount", Title: "Apply 10% loyalty discount to cart total"},
 			{ID: "rate-cache", Title: "Cache exchange rate per request"},
+			{ID: "date-filter", Title: "Filter trips by date", Rationale: "The card shows the active filter and a date picker appears above the list."},
 		},
 		ByIntent: map[string][]intent.Hunk{
+			"date-filter":      {{File: "frontend/src/components/Cart.tsx", Start: 18, End: 21, Text: "+      {trip.from && <span className=\"chip\">from {trip.from}</span>}"}, {File: "frontend/src/components/DateFilter.tsx", Start: 1, End: 3, Text: "+export default function DateFilter() {\n+  return <input type=\"date\" />\n+}"}},
 			"rate-cache":       {{File: "backend/app/pricing.py", Start: 13, End: 15, Text: "+_rates: dict[str, float] = {}\n+def get_rate(currency: str) -> float:\n+    return _rates.setdefault(currency, fetch_rate(currency))"}},
 			"loyalty-discount": {{File: "backend/app/pricing.py", Start: 20, End: 22, Text: "-    return subtotal\n+    if customer.is_loyal:\n+        return subtotal * 0.10\n+    return 0.0"}},
 		},
@@ -127,7 +156,7 @@ func TestManualServeFixture(t *testing.T) {
 			{File: "backend/app/main.py", Start: 41, End: 41, Text: `+            "created_at": u.created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),`},
 			{File: "frontend/src/components/Cart.tsx", Start: 12, End: 14, Text: `+  const [coupon, setCoupon] = useState("")`},
 		},
-		Components: []string{"Cart"},
+		Components: []string{"Cart", "DateFilter", "TripList"},
 		Endpoints:  []string{"POST /cart/total", "GET /rate", "GET /cart/{id}", "POST /cart/{id}/items", "GET /users", "GET /health", "DELETE /cart/{id}"},
 		Untested:   []string{"DELETE /cart/{id}"},
 		Commands: []evidence.Command{
@@ -137,6 +166,7 @@ func TestManualServeFixture(t *testing.T) {
 		Findings: []reviewer.Finding{
 			{ID: "f001", File: "backend/app/pricing.py", Line: 15, Text: "The rate is still fetched on every call: the cache does not hold across calls to /rate.", Severity: "high", ConfirmedBy: []string{callsKey}, Status: "confirmed"},
 			{ID: "f002", File: "backend/app/pricing.py", Line: 22, Text: "The 10% discount also applies to carts under 100, which the intent does not describe.", Severity: "medium", Status: "unverified"},
+			{ID: "f003", File: "frontend/src/components/DateFilter.tsx", Line: 2, Text: "The date input accepts an end date before the start date.", Severity: "medium", Status: "unverified"},
 		},
 		SuggestedRules: []rules.Rule{{Endpoint: "GET /users", Path: "/*/last_seen", Action: "ignore"}},
 	}
@@ -175,6 +205,11 @@ func TestManualServeFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("Review di prova su " + URL + " (Ctrl-C per fermare)")
-	srv := &http.Server{Handler: Handler(stateDir, r, Previews{"Cart": {"http://127.0.0.1:18101/base?x=1", "http://127.0.0.1:18101/head?x=1"}}, make(chan string, 1)), ReadHeaderTimeout: 10 * time.Second}
+	pv := Previews{
+		"Cart":       {"http://127.0.0.1:18101/base?x=1", "http://127.0.0.1:18101/head?x=1"},
+		"DateFilter": {"", "http://127.0.0.1:18101/datefilter-head?x=1"},
+		"TripList":   {"http://127.0.0.1:18101/triplist-base?x=1", "http://127.0.0.1:18101/triplist-head?x=1"},
+	}
+	srv := &http.Server{Handler: Handler(stateDir, r, pv, make(chan string, 1)), ReadHeaderTimeout: 10 * time.Second}
 	t.Fatal(srv.Serve(ln))
 }

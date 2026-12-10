@@ -26,6 +26,9 @@ type changePage struct {
 	State      string     // "to review: not approved yet" | "approved"
 	Next       string     // pagina della modifica successiva con voci aperte, o il Recap
 	Others     []otherRow // gli altri gruppi, chiusi
+	Side       string     // lato della pagina: backend o frontend
+	Components []compView // frontend: i componenti di questa modifica, con il loro stato
+	Preview    *compView  // frontend: il componente il cui prima/dopo è aperto in linea
 }
 
 // hunkView è un hunk con le righe numerate e i commenti sulle sue righe.
@@ -67,11 +70,11 @@ type problemView struct {
 // otherRow è un gruppo chiuso sotto la modifica corrente: un link alla sua pagina.
 type otherRow struct{ Href, Letter, Title, Info string }
 
-// changePageOf costruisce la pagina del gruppo n (1-based, param); "" apre il primo con voci aperte.
-// Restituisce false se il numero non esiste.
-func changePageOf(r *review.Round, gs []group, open []feedback.Comment, param string) (*changePage, bool) {
+// changePageOf costruisce la pagina del lato side sul gruppo n (1-based, param); "" apre il primo con voci aperte.
+// gs sono i gruppi del lato. Restituisce false se il numero non esiste.
+func changePageOf(r *review.Round, side string, gs []group, open []feedback.Comment, param string) (*changePage, bool) {
 	if len(gs) == 0 {
-		return &changePage{Empty: true}, true
+		return &changePage{Empty: true, Side: side}, true
 	}
 	cur := max(slices.IndexFunc(gs, groupOpen), 0)
 	if param != "" {
@@ -82,7 +85,7 @@ func changePageOf(r *review.Round, gs []group, open []feedback.Comment, param st
 		cur = n - 1
 	}
 	g := gs[cur]
-	p := &changePage{Pos: cur + 1, Total: len(gs), Letter: g.Letter, Title: g.Title, Note: g.Note, Next: nextChange(gs, cur), State: groupState(g)}
+	p := &changePage{Pos: cur + 1, Total: len(gs), Letter: g.Letter, Title: g.Title, Note: g.Note, Next: nextChange(side, gs, cur), State: groupState(g), Side: side}
 	if g.Intent != nil {
 		p.Intent = g.Intent.ID
 		p.Notes = notesFor(open, "intent", g.Intent.ID)
@@ -100,20 +103,17 @@ func changePageOf(r *review.Round, gs []group, open []feedback.Comment, param st
 	}
 	for i, o := range gs {
 		if i != cur {
-			p.Others = append(p.Others, otherRow{Href: changeHref(i), Letter: o.Letter, Title: o.Title, Info: groupInfo(o, r.IgnoredImports)})
+			p.Others = append(p.Others, otherRow{Href: sideHref(side, i), Letter: o.Letter, Title: o.Title, Info: groupInfo(o, r.IgnoredImports)})
 		}
 	}
 	return p, true
 }
 
-// changeHref è il link alla modifica i (indice 0-based).
-func changeHref(i int) string { return fmt.Sprintf("/backend?change=%d", i+1) }
-
-// nextChange: la modifica dopo cur con voci aperte, altrimenti il Recap.
-func nextChange(gs []group, cur int) string {
+// nextChange: la modifica dopo cur del lato con voci aperte, altrimenti il Recap.
+func nextChange(side string, gs []group, cur int) string {
 	for i := cur + 1; i < len(gs); i++ {
 		if groupOpen(gs[i]) {
-			return changeHref(i)
+			return sideHref(side, i)
 		}
 	}
 	return "/recap"

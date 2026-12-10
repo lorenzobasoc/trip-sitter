@@ -1,0 +1,203 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"trip-sitter/internal/intent"
+	"trip-sitter/internal/review"
+	"trip-sitter/internal/workspace"
+)
+
+const cartFile = "frontend/src/components/Cart.tsx"
+
+// frontendRound: un giro con una change del backend e un hunk del frontend nello stesso intento.
+func frontendRound(t *testing.T) (*review.Round, string) {
+	t.Helper()
+	r, stateDir := testRound(t)
+	r.Area = workspace.Area{BE: true, FE: true}
+	r.Changes[0].Intents = []string{"sconto-15"}
+	r.ByIntent["sconto-15"] = append(r.ByIntent["sconto-15"], intent.Hunk{File: cartFile, Start: 5, End: 6, Text: "+const total = 1"})
+	r.Affected = []workspace.Affected{{Name: "Cart", File: cartFile}}
+	r.Components = []string{"Cart"}
+	return r, stateDir
+}
+
+// cartPreviews: anteprime di Cart attive (le pagine non si caricano: il test non le apre).
+var cartPreviews = Previews{"Cart": {"http://127.0.0.1:18101/?component=Cart", "http://127.0.0.1:18102/?component=Cart"}}
+
+func TestComponentStates(t *testing.T) {
+	cases := []struct {
+		name string
+		a    workspace.Affected
+		scen map[string]bool
+		want string
+	}{
+		{"nuovo solo in head", workspace.Affected{Name: "D", New: true}, nil, "new"},
+		{"nessun confronto ancora", workspace.Affected{Name: "C"}, nil, "pending"},
+		{"identico in tutti gli scenari", workspace.Affected{Name: "C"}, map[string]bool{"pieno": true, "vuoto": true}, "same"},
+		{"uno scenario diverso", workspace.Affected{Name: "C"}, map[string]bool{"pieno": true, "vuoto": false}, "changed"},
+	}
+	for _, c := range cases {
+		if got := componentState(c.a, c.scen); got != c.want {
+			t.Errorf("%s: %s, voluto %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestFrontendCardFailsWithoutPreview(t *testing.T) {
+	r, _ := frontendRound(t)
+	if got := cardOf(t, cards(r, nil, 3, feState{Previews: false}), 3); got.State != "fail" || got.Big != "no preview" {
+		t.Fatalf("componenti senza anteprima: %s %q, voluto fail \"no preview\"", got.State, got.Big)
+	}
+	if got := cardOf(t, cards(r, nil, 3, feState{Previews: true}), 3); got.State == "fail" {
+		t.Fatalf("con anteprima la card non deve essere fail: %+v", got)
+	}
+}
+
+// Senza fixture il componente non si confronta: la card 03 chiede di aggiungerli, con il testo fisso.
+func TestNoScenariosAsksForFixtures(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	body := do(t, h, http.MethodGet, "/frontend/components", "").Body.String()
+	if !strings.Contains(body, "no scenarios: ask the agent to add fixtures") {
+		t.Fatal("il componente senza scenari non chiede le fixture")
+	}
+	fs := feState{Previews: true, NoScenarios: map[string]bool{"Cart": true}}
+	if got := cardOf(t, cards(r, nil, 3, fs), 3); got.State != "review" {
+		t.Fatalf("card 03 senza scenari: %s %q, voluta review", got.State, got.Big)
+	}
+}
+
+// writeFixture crea fixtures/<component>/<scenario>.json vuoto.
+func writeFixture(t *testing.T, stateDir, component, scenario string) {
+	t.Helper()
+	dir := filepath.Join(stateDir, "fixtures", component)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, scenario+".json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVisualAPIRoundTrip(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	writeFixture(t, stateDir, "Cart", "pieno")
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/visual", `{"component":"Cart","scenario":"pieno","same":true}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	var got map[string]map[string]bool
+	if err := json.Unmarshal(do(t, h, http.MethodGet, "/api/visual", "").Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got["Cart"]["pieno"] {
+		t.Fatalf("GET /api/visual = %v, voluto Cart/pieno true", got)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/visual", `{"component":"Nope","scenario":"pieno","same":true}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("componente sconosciuto = %d, voluto 404", rec.Code)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/visual", `{"component":"Cart","scenario":"","same":true}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("scenario vuoto = %d, voluto 400", rec.Code)
+	}
+	// Dopo il risultato il confronto non è più da fare: la card legge "same".
+	if jobs := visualJobs(r, feState{Scenarios: map[string][]string{"Cart": {"pieno"}}, Visual: map[string]map[string]bool{"Cart": {"pieno": true}}}, cartPreviews); len(jobs) != 0 {
+		t.Fatalf("confronto già fatto ancora in coda: %+v", jobs)
+	}
+}
+
+// Su /frontend si approva solo il lato frontend del gruppo: le voci backend dello stesso intento restano aperte, e viceversa.
+func TestApproveOneSideKeepsOtherOpen(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	feHunk := review.HunkKey(r.ByIntent["sconto-15"][1])
+	beHunk := review.HunkKey(r.ByIntent["sconto-15"][0])
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","side":"frontend","round":1}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve frontend = %d: %s", rec.Code, rec.Body.String())
+	}
+	refs, _ := review.ApprovedRefs(stateDir)
+	apps, _ := review.Approved(stateDir)
+	if !containsStr(refs, feHunk) || containsStr(refs, beHunk) || apps["k1"] {
+		t.Fatalf("approvo il frontend di A: refs %v, change k1 approvata %v", refs, apps["k1"])
+	}
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve backend = %d: %s", rec.Code, rec.Body.String())
+	}
+	refs, _ = review.ApprovedRefs(stateDir)
+	apps, _ = review.Approved(stateDir)
+	if !apps["k1"] || !containsStr(refs, beHunk) {
+		t.Fatalf("approvo il backend di A: k1 %v, refs %v", apps["k1"], refs)
+	}
+}
+
+func TestApproveNeedsSide(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","round":1}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("gruppo senza lato = %d, voluto 400", rec.Code)
+	}
+}
+
+func TestFrontendDisabledWhenNoFrontendChanges(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	r.Area.FE = false
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	for _, p := range []string{"/frontend", "/frontend/components"} {
+		if rec := do(t, h, http.MethodGet, p, ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s senza modifiche frontend = %d, voluto 404", p, rec.Code)
+		}
+	}
+}
+
+func TestFrontendChangeEmbedsComparison(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	writeFixture(t, stateDir, "Cart", "pieno")
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	body := do(t, h, http.MethodGet, "/frontend?change=1", "").Body.String()
+	if !strings.Contains(body, "/fe/Cart?embed=1") {
+		t.Fatal("la modifica frontend non incorpora il prima/dopo del componente")
+	}
+	if !strings.Contains(body, "COMPONENTS IN THIS CHANGE") || strings.Contains(body, "Full app") {
+		t.Fatal("manca la riga dei componenti, o compare la scheda Full app")
+	}
+}
+
+// Un componente nuovo (solo in head) ha una sola iframe a tutta larghezza: niente base.
+func TestNewComponentShowsHeadOnly(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	r.Affected = []workspace.Affected{{Name: "DateFilter", File: "frontend/src/components/DateFilter.tsx", New: true}}
+	r.Components = []string{"DateFilter"}
+	pv := Previews{"DateFilter": {"", "http://127.0.0.1:18102/?component=DateFilter"}}
+	h := Handler(stateDir, r, pv, make(chan string, 1))
+	body := do(t, h, http.MethodGet, "/fe/DateFilter", "").Body.String()
+	if strings.Contains(body, `id="base"`) || !strings.Contains(body, "single") || !strings.Contains(body, `id="head"`) {
+		t.Fatalf("componente nuovo: voluta solo la head a tutta larghezza")
+	}
+}
+
+func containsStr(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// visual.js legge component, scenario, base e head in minuscolo: il JSON della pagina deve usare quei nomi.
+func TestVisualJobJSONKeys(t *testing.T) {
+	data, err := json.Marshal(visualJob{Component: "Cart", Scenario: "pieno", Base: "http://b", Head: "http://h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"component"`, `"scenario"`, `"base"`, `"head"`} {
+		if !strings.Contains(string(data), k) {
+			t.Errorf("%s manca in %s", k, data)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"trip-sitter/internal/intent"
 
 	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/model"
@@ -34,7 +35,7 @@ func TestTestCardStates(t *testing.T) {
 	for _, c := range cases {
 		r, _ := testRound(t)
 		r.Commands = c.cmds
-		got := cardOf(t, cards(r, nil, 1), 1)
+		got := cardOf(t, cards(r, nil, 1, feState{}), 1)
 		if got.State != c.state || got.Big != c.big {
 			t.Fatalf("%s: stato %q big %q, attesi %q %q", c.name, got.State, got.Big, c.state, c.big)
 		}
@@ -57,7 +58,7 @@ func TestBackendCardNew5xxFails(t *testing.T) {
 		r.Area = workspace.Area{BE: true}
 		r.Head = []model.Response{{RequestID: "r001", Status: 200}}
 		r.Changes = []model.Change{{Key: "s1", Kind: "status", Base: c.base, Head: c.head, Relevance: "high", Approved: c.approved, Endpoint: "POST /checkout", RequestID: "r001"}}
-		got := cardOf(t, cards(r, nil, 2), 2)
+		got := cardOf(t, cards(r, nil, 2, feState{}), 2)
 		if (got.State == "fail") != c.wantFail {
 			t.Fatalf("%s: stato %q, fail atteso %v", c.name, got.State, c.wantFail)
 		}
@@ -68,17 +69,19 @@ func TestBackendCardHeadDownFails(t *testing.T) {
 	r, _ := testRound(t)
 	r.Area = workspace.Area{BE: true}
 	r.Head = []model.Response{{RequestID: "r001", Status: 0}}
-	if got := cardOf(t, cards(r, nil, 2), 2); got.State != "fail" || got.Big != "after down" {
+	if got := cardOf(t, cards(r, nil, 2, feState{}), 2); got.State != "fail" || got.Big != "after down" {
 		t.Fatalf("after non risponde: stato %q big %q, attesi fail \"after down\"", got.State, got.Big)
 	}
 }
 
-func TestFrontendCardNoComponentsIsReview(t *testing.T) {
+// Un hunk frontend aperto è una modifica da rivedere, anche senza componenti toccati.
+func TestFrontendCardOpenChangeIsReview(t *testing.T) {
 	r, _ := testRound(t)
 	r.Area = workspace.Area{FE: true}
 	r.Components = nil
-	if got := cardOf(t, cards(r, nil, 3), 3); got.State != "review" || got.Big != "to review" {
-		t.Fatalf("FE senza componenti: stato %q big %q, attesi review \"to review\"", got.State, got.Big)
+	r.Undeclared = append(r.Undeclared, intent.Hunk{File: "frontend/src/main.tsx", Start: 1, End: 1, Text: "+x"})
+	if got := cardOf(t, cards(r, nil, 3, feState{}), 3); got.State != "review" || got.Big != "1 change" {
+		t.Fatalf("FE con un hunk aperto: stato %q big %q, attesi review \"1 change\"", got.State, got.Big)
 	}
 }
 
@@ -116,7 +119,7 @@ func TestBackendCardCountsOpenChanges(t *testing.T) {
 	r.Area = workspace.Area{BE: true}
 	r.Head = []model.Response{{RequestID: "r001", Status: 200}}
 	// testRound: l'hunk dell'intento va al gruppo A, la riga non dichiarata al gruppo X, la change alta al gruppo Y: tre gruppi aperti.
-	got := cardOf(t, cards(r, nil, 2), 2)
+	got := cardOf(t, cards(r, nil, 2, feState{}), 2)
 	if got.State != "review" || got.Big != "3 changes" {
 		t.Fatalf("stato %q big %q, attesi review \"2 changes\"", got.State, got.Big)
 	}
@@ -130,7 +133,7 @@ func TestBackendCardOkWhenAllApproved(t *testing.T) {
 	r.Undeclared = nil
 	r.Findings = nil
 	r.ApprovedRefs = []string{review.HunkKey(r.ByIntent["sconto-15"][0])}
-	if got := cardOf(t, cards(r, nil, 2), 2); got.State != "ok" || got.Big != "approved" {
+	if got := cardOf(t, cards(r, nil, 2, feState{}), 2); got.State != "ok" || got.Big != "approved" {
 		t.Fatalf("stato %q big %q, attesi ok \"approved\"", got.State, got.Big)
 	}
 }
@@ -138,11 +141,11 @@ func TestBackendCardOkWhenAllApproved(t *testing.T) {
 func TestRecapCardState(t *testing.T) {
 	r, _ := testRound(t)
 	r.Area = workspace.Area{}
-	if got := cardOf(t, cards(r, nil, 4), 4); got.State != "wait" || got.Big != "decide" {
+	if got := cardOf(t, cards(r, nil, 4, feState{}), 4); got.State != "wait" || got.Big != "decide" {
 		t.Fatalf("con test mancanti: stato %q big %q, attesi wait \"decide\"", got.State, got.Big)
 	}
 	r.Commands = []evidence.Command{{Command: "pytest", Stdout: "5 passed in 1s"}}
-	if got := cardOf(t, cards(r, nil, 4), 4); got.State != "ok" || got.Big != "approve" {
+	if got := cardOf(t, cards(r, nil, 4, feState{}), 4); got.State != "ok" || got.Big != "approve" {
 		t.Fatalf("niente da vedere: stato %q big %q, attesi ok \"approve\"", got.State, got.Big)
 	}
 }

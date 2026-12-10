@@ -236,7 +236,7 @@ document.addEventListener("click", async (e) => {
     case "approve-group": {
       btn.disabled = true;
       btn.setAttribute("aria-busy", "true");
-      const ok = await post("/api/approve", { group: btn.dataset.group, round: Number(btn.dataset.round) });
+      const ok = await post("/api/approve", { group: btn.dataset.group, side: btn.dataset.side, round: Number(btn.dataset.round) });
       if (ok) {
         location.assign(btn.dataset.next);
         return;
