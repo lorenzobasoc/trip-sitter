@@ -173,7 +173,7 @@ func TestRecapNotAllReviewed(t *testing.T) {
 	}
 }
 
-// Tutto approvato e test verdi: il riquadro dice ✓ ALL GOOD.
+// Tutto approvato e test verdi: il riquadro dice ALL GOOD.
 func TestRecapAllGoodWhenEverythingApproved(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Area.BE = true // il frontend resta "da vedere" finché le anteprime non ci sono (Task 6)
@@ -188,7 +188,7 @@ func TestRecapAllGoodWhenEverythingApproved(t *testing.T) {
 		}
 	}
 	body := do(t, h, http.MethodGet, "/recap", "").Body.String()
-	if !strings.Contains(body, "✓ ALL GOOD") || strings.Contains(body, "NOT ALL REVIEWED") {
-		t.Fatal("tutto approvato e i test verdi, ma il Recap non dice ✓ ALL GOOD")
+	if !strings.Contains(body, ">ALL GOOD<") || strings.Contains(body, "NOT ALL REVIEWED") {
+		t.Fatal("tutto approvato e i test verdi, ma il Recap non dice ALL GOOD")
 	}
 }

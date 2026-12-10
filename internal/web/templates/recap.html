@@ -7,7 +7,7 @@
     {{if .CanApprove}}<section class="frame all-good{{if not .AllReviewed}} not-reviewed{{end}}">
       <h2 class="frame-title">NO COMMENTS</h2>
       <p class="all-good-mark" aria-hidden="true">{{if .AllReviewed}}✓{{else}}!{{end}}</p>
-      <p class="all-good-title">{{if .AllReviewed}}✓ ALL GOOD{{else}}NOT ALL REVIEWED{{end}}</p>
+      <p class="all-good-title">{{if .AllReviewed}}ALL GOOD{{else}}NOT ALL REVIEWED{{end}}</p>
       <p class="side-chips">{{range .Chips}}<span class="chip" data-done="{{.Done}}" data-changed="{{.Changed}}">{{.Label}} {{if .Done}}✓{{else if .Changed}}!{{else}}—{{end}}</span>{{end}}</p>
       {{with .Summary}}<p class="all-good-summary">{{.}}</p>{{end}}
       <button type="button" class="btn primary approve-round" data-action="decide" data-decision="approved"{{if .Pending}} disabled{{end}}>APPROVE ROUND</button>
