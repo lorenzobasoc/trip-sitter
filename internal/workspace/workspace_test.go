@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -216,5 +217,41 @@ func TestPrepareBase(t *testing.T) {
 		if err != nil || !filepath.IsAbs(link) {
 			t.Fatalf("symlink node_modules assente o relativo: %q %v", link, err)
 		}
+	}
+}
+
+// Un componente rinominato con git mv è un file nuovo: deve comparire tra gli aggiunti, non come rinomina.
+func TestAddedFilesRenameIsAdded(t *testing.T) {
+	dir, _ := sample(t)
+	cmd := exec.Command("git", "mv", "frontend/src/components/Cart.tsx", "frontend/src/components/Renamed.tsx")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git mv: %v\n%s", err, out)
+	}
+	added, err := AddedFiles(dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(added, "frontend/src/components/Renamed.tsx") {
+		t.Errorf("la rinomina non è un aggiunto: %v", added)
+	}
+}
+
+// File di test e storie accanto al componente, e componenti in sottocartelle, non sono componenti della preview.
+func TestAffectedSkipsColocatedAndNestedFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"frontend/src/components/Cart.tsx":         "export default function Cart() {}\n",
+		"frontend/src/components/Cart.test.tsx":    "export {}\n",
+		"frontend/src/components/Cart.stories.tsx": "export {}\n",
+		"frontend/src/components/ui/Button.tsx":    "export default function Button() {}\n",
+	})
+	changed := []string{"frontend/src/components/Cart.tsx", "frontend/src/components/Cart.test.tsx", "frontend/src/components/ui/Button.tsx"}
+	got, err := AffectedComponents(dir, changed, nil, feCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Name != "Cart" {
+		t.Errorf("voleva solo Cart: %+v", got)
 	}
 }

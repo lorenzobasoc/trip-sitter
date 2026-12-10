@@ -67,8 +67,8 @@ func isFrontendEntry(e entry, dir string) bool {
 	return false
 }
 
-// sideGroups tiene in ogni gruppo le sole voci del lato. Un gruppo senza voci del lato sparisce, tranne un intento
-// senza voci su nessun lato: quello resta nel backend come prima.
+// sideGroups tiene in ogni gruppo le sole voci del lato. Un gruppo senza voci del lato sparisce; un gruppo che non ha
+// voci affatto resta nel backend.
 func sideGroups(gs []group, dir, side string) []group {
 	var out []group
 	for _, g := range gs {
@@ -78,7 +78,8 @@ func sideGroups(gs []group, dir, side string) []group {
 				mine = append(mine, e)
 			}
 		}
-		if len(mine) == 0 && (side != sideBackend || len(g.Entries) > 0 || g.Intent == nil) {
+		// Un gruppo senza voci resta nel backend: è l'X che riporta gli import ignorati.
+		if len(mine) == 0 && (side != sideBackend || len(g.Entries) > 0) {
 			continue
 		}
 		g.Entries = mine
@@ -88,8 +89,9 @@ func sideGroups(gs []group, dir, side string) []group {
 }
 
 // componentState dice come si presenta un componente: new (solo in head), changed (uno scenario diverso),
-// same (identico in tutti gli scenari misurati), pending (nessun confronto ancora).
-func componentState(a workspace.Affected, scenarios map[string]bool) string {
+// same (identico in tutti i total scenari), pending (nessun confronto ancora, o solo una parte: "no change" non si dice
+// finché non sono misurati tutti).
+func componentState(a workspace.Affected, scenarios map[string]bool, total int) string {
 	switch {
 	case a.New:
 		return "new"
@@ -100,6 +102,9 @@ func componentState(a workspace.Affected, scenarios map[string]bool) string {
 		if !same {
 			return "changed"
 		}
+	}
+	if len(scenarios) < total {
+		return "pending"
 	}
 	return "same"
 }
@@ -129,7 +134,7 @@ func componentViews(r *review.Round, fs feState, pv Previews) []compView {
 	out := make([]compView, 0, len(r.Affected))
 	for _, a := range r.Affected {
 		scen := fs.Visual[a.Name]
-		cv := compView{Name: a.Name, File: a.File, Via: a.Via, State: componentState(a, scen), Scenarios: fs.Scenarios[a.Name]}
+		cv := compView{Name: a.Name, File: a.File, Via: a.Via, State: componentState(a, scen, len(fs.Scenarios[a.Name])), Scenarios: fs.Scenarios[a.Name]}
 		cv.Label = componentLabels[cv.State]
 		cv.Why = "edited directly"
 		if a.Via != "" {
@@ -273,18 +278,19 @@ func sideHref(side string, i int) string { return fmt.Sprintf("/%s?change=%d", s
 // frontend è la pagina Frontend › Changes: i gruppi con voci frontend, con il confronto dei componenti in linea.
 func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
 	s.mu.Lock()
-	if _, fe := sidesOf(s.r); !fe {
-		s.mu.Unlock()
-		http.NotFound(w, req)
-		return
-	}
 	open, err := feedback.Open(s.stateDir)
 	if err != nil {
 		s.mu.Unlock()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	gs := sideGroups(pageGroups(s.r, open), s.r.FrontendDir, sideFrontend)
+	all := pageGroups(s.r, open)
+	if _, fe := sidesOf(s.r, all); !fe {
+		s.mu.Unlock()
+		http.NotFound(w, req)
+		return
+	}
+	gs := sideGroups(all, s.r.FrontendDir, sideFrontend)
 	cp, ok := changePageOf(s.r, sideFrontend, gs, open, req.URL.Query().Get("change"))
 	if !ok {
 		s.mu.Unlock()
@@ -345,7 +351,14 @@ type scenarioTab struct {
 // frontendComponents è la pagina Frontend › Components.
 func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
 	s.mu.Lock()
-	if _, fe := sidesOf(s.r); !fe {
+	open, err := feedback.Open(s.stateDir)
+	if err != nil {
+		s.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	all := pageGroups(s.r, open)
+	if _, fe := sidesOf(s.r, all); !fe {
 		s.mu.Unlock()
 		http.NotFound(w, req)
 		return
@@ -364,12 +377,8 @@ func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
 			cp.Tabs = append(cp.Tabs, scenarioTab{Name: sc, Href: "/frontend/components?component=" + url.QueryEscape(sel.Name) + "&scenario=" + url.QueryEscape(sc), Active: sc == sel.Scenario})
 		}
 	}
-	n := 0
-	for _, c := range cs {
-		if c.State != "same" {
-			n++
-		}
-	}
+	// Lo stesso numero della card 03, così titolo e card non dicono due cose diverse.
+	n := frontendCount(s.r, sideGroups(all, s.r.FrontendDir, sideFrontend), fs)
 	jobs := visualJobs(s.r, fs, s.pv)
 	s.mu.Unlock()
 	head := Heading{Title: "No frontend component to review", Subtitle: "Components the agent touched. Pick one to compare before and after.", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}}
@@ -398,6 +407,12 @@ func (s *server) postVisual(w http.ResponseWriter, req *http.Request) {
 	defer s.mu.Unlock()
 	if !slices.ContainsFunc(s.r.Affected, func(a workspace.Affected) bool { return a.Name == body.Component }) {
 		http.Error(w, "unknown component", http.StatusNotFound)
+		return
+	}
+	// Solo gli scenari delle fixture contano: un nome inventato non può far passare un componente per confrontato.
+	scenarios, err := preview.LoadFixtures(s.stateDir, body.Component)
+	if _, ok := scenarios[body.Scenario]; err != nil || !ok {
+		http.Error(w, "unknown scenario", http.StatusBadRequest)
 		return
 	}
 	if s.visual[body.Component] == nil {

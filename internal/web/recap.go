@@ -87,6 +87,7 @@ func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
 // recapOf costruisce il Recap dai commenti aperti; il chiamante tiene s.mu.
 func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration, fs feState) *recapData {
 	gs := pageGroups(r, open)
+	be, fe := sidesOf(r, gs)
 	d := &recapData{
 		Round:         r.N,
 		Verdict:       verdictOf(r),
@@ -96,11 +97,10 @@ func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration, fs fe
 		Payload:       feedback.Format(open),
 		CanApprove:    len(open) == 0,
 		Open:          len(open),
-		KeepHref:      keepHref(r),
+		KeepHref:      keepHref(be),
 		UndoSeconds:   int(undo / time.Second),
 	}
 	d.VerdictLine = verdictLine(d.Verdict, len(open))
-	be, fe := r.Area.BE, r.Area.FE
 	d.HasBackend, d.HasFrontend = be, fe
 	d.Chips = []sideChip{
 		sideChipOf("BACKEND", sideGroups(gs, r.FrontendDir, sideBackend)),
@@ -164,8 +164,8 @@ func verdictLine(v verdictView, open int) string {
 }
 
 // keepHref è la prima pagina con modifiche: backend prima, come la root.
-func keepHref(r *review.Round) string {
-	if r.Area.BE {
+func keepHref(be bool) string {
+	if be {
 		return "/backend"
 	}
 	return "/frontend"

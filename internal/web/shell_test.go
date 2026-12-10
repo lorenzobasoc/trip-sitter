@@ -21,6 +21,7 @@ func TestRootRedirectsToSideWithChanges(t *testing.T) {
 	for _, c := range cases {
 		r, stateDir := testRound(t)
 		r.Area = c.area
+		clearEntries(r) // l'area decide: senza voci, una voce backend renderebbe il lato raggiungibile
 		rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
 		if rec.Code != http.StatusFound || rec.Header().Get("Location") != c.want {
 			t.Fatalf("area %+v: GET / = %d %q, atteso 302 a %s", c.area, rec.Code, rec.Header().Get("Location"), c.want)
@@ -31,6 +32,7 @@ func TestRootRedirectsToSideWithChanges(t *testing.T) {
 func TestRootWithNoChangesRenders(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Area = workspace.Area{}
+	clearEntries(r)
 	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET / = %d", rec.Code)
@@ -96,6 +98,7 @@ func TestOnePrimaryActionPerPage(t *testing.T) {
 		}
 	}
 	r.Area = workspace.Area{}
+	clearEntries(r)
 	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
 	if n := len(primary.FindAllString(body, -1)); n != 1 {
 		t.Fatalf("GET /: elementi primary = %d, atteso 1", n)

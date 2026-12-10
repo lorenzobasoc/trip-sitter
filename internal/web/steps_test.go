@@ -141,6 +141,7 @@ func TestBackendCardOkWhenAllApproved(t *testing.T) {
 func TestRecapCardState(t *testing.T) {
 	r, _ := testRound(t)
 	r.Area = workspace.Area{}
+	clearEntries(r)
 	if got := cardOf(t, cards(r, nil, 4, feState{}), 4); got.State != "wait" || got.Big != "decide" {
 		t.Fatalf("con test mancanti: stato %q big %q, attesi wait \"decide\"", got.State, got.Big)
 	}

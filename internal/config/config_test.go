@@ -58,3 +58,14 @@ func TestLoadReviewerDefaults(t *testing.T) {
 		t.Fatalf("disabled non letto: %+v", cfg.Reviewer)
 	}
 }
+
+// Le cartelle del progetto possono scriversi con / finale o ./: devono risultare pulite.
+func TestLoadCleansDirs(t *testing.T) {
+	cfg, err := Load(write(t, `{"backend":{"dir":"./backend/"},"frontend":{"dir":"frontend/"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Backend.Dir != "backend" || cfg.Frontend.Dir != "frontend" {
+		t.Fatalf("cartelle non pulite: backend %q, frontend %q", cfg.Backend.Dir, cfg.Frontend.Dir)
+	}
+}

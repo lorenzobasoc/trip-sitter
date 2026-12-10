@@ -206,7 +206,14 @@ func branchOf(stateDir string) string {
 func (s *server) sides() (be, fe bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return sidesOf(s.r)
+	return sidesOf(s.r, s.allGroups())
+}
+
+// allGroups sono i gruppi di entrambi i lati con le voci aperte; il chiamante tiene s.mu. Se i commenti non si leggono
+// non ci sono voci e i lati dipendono solo dall'area.
+func (s *server) allGroups() []group {
+	open, _ := feedback.Open(s.stateDir)
+	return pageGroups(s.r, open)
 }
 
 // shellData è il contesto di ogni pagina della shell.

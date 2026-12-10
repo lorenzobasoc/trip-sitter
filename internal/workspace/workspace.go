@@ -95,7 +95,8 @@ func ChangedFiles(projectDir, baseRef string) ([]string, error) {
 
 // AddedFiles elenca i file presenti in head e assenti alla base: tracciati aggiunti più i non tracciati.
 func AddedFiles(projectDir, baseRef string) ([]string, error) {
-	added, err := Git(projectDir, "diff", "--name-only", "--diff-filter=A", "-z", baseRef)
+	// --no-renames: un file rinominato è un aggiunto (il nome nuovo), non una rinomina che il filtro perderebbe.
+	added, err := Git(projectDir, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", baseRef)
 	if err != nil {
 		return nil, err
 	}
@@ -157,11 +158,19 @@ func AffectedComponents(projectDir string, changed, added []string, cfg config.F
 	}
 	compRoot := path.Join(cfg.Dir, cfg.Components)
 	var files []string
-	err := filepath.WalkDir(filepath.Join(projectDir, filepath.FromSlash(compRoot)), func(p string, d fs.DirEntry, err error) error {
+	root := filepath.Join(projectDir, filepath.FromSlash(compRoot))
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() && strings.HasSuffix(p, ".tsx") {
+		if d.IsDir() {
+			if p != root {
+				return fs.SkipDir // la preview importa ../src/components/<Nome>: le sottocartelle non si nominano così
+			}
+			return nil
+		}
+		// Cart.test.tsx, Cart.stories.tsx: un file con un punto nel nome non è un componente.
+		if name := d.Name(); strings.HasSuffix(name, ".tsx") && strings.Count(name, ".") == 1 {
 			rel, _ := filepath.Rel(projectDir, p)
 			files = append(files, filepath.ToSlash(rel))
 		}

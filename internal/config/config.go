@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 )
 
@@ -42,17 +43,24 @@ const FileName = ".trip-sitter.json"
 
 // Load legge <projectDir>/.trip-sitter.json e applica i default.
 func Load(projectDir string) (Config, error) {
-	path := filepath.Join(projectDir, FileName)
-	data, err := os.ReadFile(path)
+	cfgPath := filepath.Join(projectDir, FileName)
+	data, err := os.ReadFile(cfgPath)
 	if err != nil {
-		return Config{}, fmt.Errorf("config %s: %w", path, err)
+		return Config{}, fmt.Errorf("config %s: %w", cfgPath, err)
 	}
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return Config{}, fmt.Errorf("config %s non valida: %w", path, err)
+		return Config{}, fmt.Errorf("config %s non valida: %w", cfgPath, err)
 	}
 	if cfg.BaseRef == "" {
 		cfg.BaseRef = "HEAD"
+	}
+	// "frontend/" e "./frontend" devono essere la stessa cartella per i confronti con i prefissi.
+	if cfg.Backend.Dir != "" {
+		cfg.Backend.Dir = path.Clean(cfg.Backend.Dir)
+	}
+	if cfg.Frontend.Dir != "" {
+		cfg.Frontend.Dir = path.Clean(cfg.Frontend.Dir)
 	}
 	if cfg.Backend.Health == "" {
 		cfg.Backend.Health = "/health"

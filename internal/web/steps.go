@@ -59,8 +59,11 @@ type Heading struct {
 	Tabs            []Tab
 }
 
-// sidesOf dice quali lati hanno modifiche.
-func sidesOf(r *review.Round) (be, fe bool) { return r.Area.BE, r.Area.FE }
+// sidesOf dice quali lati hanno voci: il lato di un'area è acceso anche se l'area non lo dice, così una voce è sempre
+// raggiungibile. Lo smistamento per cartella sta in sideGroups.
+func sidesOf(r *review.Round, gs []group) (be, fe bool) {
+	return r.Area.BE || hasEntries(sideGroups(gs, r.FrontendDir, sideBackend)), r.Area.FE || hasEntries(sideGroups(gs, r.FrontendDir, sideFrontend))
+}
 
 // cards restituisce sempre quattro card; active è il numero (1-4) della pagina corrente.
 // Legge i dati che approve modifica: il chiamante tiene s.mu.
@@ -111,8 +114,7 @@ func testCard(runs []evidence.TestRun) Card {
 // backendCard: fail se il lato after non risponde o ha uno status ≥ 500 non approvato; none se nessun gruppo ha voci;
 // review se restano gruppi aperti. gs sono i gruppi del backend.
 func backendCard(r *review.Round, gs []group) Card {
-	be, _ := sidesOf(r)
-	if !be {
+	if !r.Area.BE && !hasEntries(gs) {
 		return Card{N: 2, Title: "BACKEND", State: "none", Big: "0 changes"}
 	}
 	c := Card{N: 2, Title: "BACKEND", Href: "/backend"}
@@ -140,16 +142,15 @@ func hasEntries(gs []group) bool {
 // frontendCard: fail se ci sono componenti toccati e nessuna anteprima parte; review se restano gruppi aperti,
 // un componente senza scenari o un confronto da fare; none senza voci né componenti. gs sono i gruppi del frontend.
 func frontendCard(r *review.Round, gs []group, fs feState) Card {
-	_, fe := sidesOf(r)
-	if !fe {
+	if !r.Area.FE && !hasEntries(gs) {
 		return Card{N: 3, Title: "FRONTEND", State: "none", Big: "0 changes"}
 	}
 	c := Card{N: 3, Title: "FRONTEND", Href: "/frontend"}
-	n := openGroups(gs)
+	n := frontendCount(r, gs, fs)
 	noScenarios, pending := false, false
 	for _, a := range r.Affected {
 		noScenarios = noScenarios || fs.NoScenarios[a.Name]
-		pending = pending || !a.New && componentState(a, fs.Visual[a.Name]) == "pending" && !fs.NoScenarios[a.Name]
+		pending = pending || !a.New && componentState(a, fs.Visual[a.Name], len(fs.Scenarios[a.Name])) == "pending" && !fs.NoScenarios[a.Name]
 	}
 	switch {
 	case len(r.Components) > 0 && !fs.Previews:
@@ -160,12 +161,31 @@ func frontendCard(r *review.Round, gs []group, fs feState) Card {
 		c.State, c.Big = "review", "no scenarios"
 	case pending:
 		c.State, c.Big = "review", "to compare"
-	case !hasEntries(gs) && len(r.Components) == 0:
+	case !hasEntries(gs):
 		c.State, c.Big = "none", "0 changes"
 	default:
 		c.State, c.Big = "ok", "approved"
 	}
 	return c
+}
+
+// frontendCount è quanti cambi aspettano il frontend: i gruppi aperti, o, senza voci, i componenti nuovi o diversi.
+// Card 03 e il titolo di Components usano questo stesso numero. Con voci approvate un componente diverso non blocca:
+// non c'è un'azione per approvarlo a parte.
+func frontendCount(r *review.Round, gs []group, fs feState) int {
+	if n := openGroups(gs); n > 0 {
+		return n
+	}
+	if hasEntries(gs) {
+		return 0
+	}
+	n := 0
+	for _, a := range r.Affected {
+		if st := componentState(a, fs.Visual[a.Name], len(fs.Scenarios[a.Name])); st == "new" || st == "changed" {
+			n++
+		}
+	}
+	return n
 }
 
 // recapCard: ok se nelle card 01-03 non resta niente da vedere, altrimenti wait.

@@ -41,9 +41,16 @@ func TestComponentStates(t *testing.T) {
 		{"nessun confronto ancora", workspace.Affected{Name: "C"}, nil, "pending"},
 		{"identico in tutti gli scenari", workspace.Affected{Name: "C"}, map[string]bool{"pieno": true, "vuoto": true}, "same"},
 		{"uno scenario diverso", workspace.Affected{Name: "C"}, map[string]bool{"pieno": true, "vuoto": false}, "changed"},
+		// Un confronto parziale non prova che il componente è uguale: restano scenari da misurare.
+		{"parziale, identico", workspace.Affected{Name: "C"}, map[string]bool{"pieno": true}, "pending"},
+		{"parziale, già diverso", workspace.Affected{Name: "C"}, map[string]bool{"pieno": false}, "changed"},
 	}
 	for _, c := range cases {
-		if got := componentState(c.a, c.scen); got != c.want {
+		total := 2
+		if c.name == "nessun confronto ancora" || c.name == "nuovo solo in head" {
+			total = 0
+		}
+		if got := componentState(c.a, c.scen, total); got != c.want {
 			t.Errorf("%s: %s, voluto %s", c.name, got, c.want)
 		}
 	}
@@ -146,6 +153,8 @@ func TestApproveNeedsSide(t *testing.T) {
 func TestFrontendDisabledWhenNoFrontendChanges(t *testing.T) {
 	r, stateDir := frontendRound(t)
 	r.Area.FE = false
+	r.ByIntent["sconto-15"] = r.ByIntent["sconto-15"][:1] // solo il backend: nessuna voce frontend
+	r.Affected, r.Components = nil, nil
 	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
 	for _, p := range []string{"/frontend", "/frontend/components"} {
 		if rec := do(t, h, http.MethodGet, p, ""); rec.Code != http.StatusNotFound {
@@ -199,5 +208,83 @@ func TestVisualJobJSONKeys(t *testing.T) {
 		if !strings.Contains(string(data), k) {
 			t.Errorf("%s manca in %s", k, data)
 		}
+	}
+}
+
+// Una modifica fuori dalla cartella frontend è del backend anche se l'area dice solo frontend: deve essere raggiungibile
+// e contare nella card 02, senza far comparire ALL GOOD.
+func TestRootHunkWithFEAreaIsBackend(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Area = workspace.Area{FE: true}
+	r.ByIntent["sconto-15"] = []intent.Hunk{{File: "main.go", Start: 1, End: 2, Text: "+x"}}
+	r.Undeclared = nil
+	r.Requests = nil // senza richieste, "after down" non si accende
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodGet, "/backend", ""); rec.Code != http.StatusOK {
+		t.Fatalf("GET /backend = %d, voluto 200", rec.Code)
+	}
+	if got := cardOf(t, cards(r, nil, 2, feState{}), 2); got.State != "review" {
+		t.Fatalf("card 02: %s %q, voluta review", got.State, got.Big)
+	}
+	if recapOf(r, nil, 0, feState{}).AllReviewed {
+		t.Fatal("ALL GOOD con una voce backend non approvata")
+	}
+}
+
+// Componenti presenti ma nessuna voce frontend approvata: "approved" non si può dire. Senza differenze è "0 changes".
+func TestFrontendCardNoEntriesIsNotApproved(t *testing.T) {
+	r, _ := frontendRound(t)
+	cases := []struct {
+		name string
+		fs   feState
+		want string
+	}{
+		{"misurato identico", feState{Previews: true, Visual: map[string]map[string]bool{"Cart": {"pieno": true}}, Scenarios: map[string][]string{"Cart": {"pieno"}}}, "none"},
+		{"misurato diverso", feState{Previews: true, Visual: map[string]map[string]bool{"Cart": {"pieno": false}}, Scenarios: map[string][]string{"Cart": {"pieno"}}}, "review"},
+	}
+	for _, c := range cases {
+		if got := frontendCard(r, nil, c.fs); got.State != c.want {
+			t.Errorf("%s: %s %q, voluto %s", c.name, got.State, got.Big, c.want)
+		}
+	}
+}
+
+// Il titolo di Components dice lo stesso numero della card 03.
+func TestComponentsHeadingMatchesCard(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	r.Affected = append(r.Affected, workspace.Affected{Name: "TripList", File: "frontend/src/components/TripList.tsx", Via: "frontend/src/useTrips.ts"})
+	r.Components = []string{"Cart", "TripList"}
+	writeFixture(t, stateDir, "Cart", "pieno")
+	writeFixture(t, stateDir, "TripList", "pieno")
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	for _, name := range []string{"Cart", "TripList"} {
+		if rec := do(t, h, http.MethodPost, "/api/visual", `{"component":"`+name+`","scenario":"pieno","same":false}`); rec.Code != http.StatusNoContent {
+			t.Fatalf("POST %s = %d", name, rec.Code)
+		}
+	}
+	body := do(t, h, http.MethodGet, "/frontend/components", "").Body.String()
+	if !strings.Contains(body, "You have 1 frontend change to review") {
+		t.Fatalf("titolo di Components non coincide con la card 03 (1 gruppo aperto)")
+	}
+}
+
+// Uno scenario che non esiste nelle fixture non entra nei risultati.
+func TestVisualRejectsUnknownScenario(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	writeFixture(t, stateDir, "Cart", "pieno")
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/visual", `{"component":"Cart","scenario":"nope","same":true}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("scenario sconosciuto = %d, voluto 400", rec.Code)
+	}
+}
+
+// La voce X vuota (solo import ignorati) resta nel backend, non nel frontend.
+func TestSideGroupsKeepsIgnoredImportsOnBackend(t *testing.T) {
+	gs := []group{{Letter: "X", Title: "Undeclared changes"}}
+	if got := sideGroups(gs, "frontend", sideBackend); len(got) != 1 {
+		t.Errorf("backend: %d gruppi, voluto 1", len(got))
+	}
+	if got := sideGroups(gs, "frontend", sideFrontend); len(got) != 0 {
+		t.Errorf("frontend: %d gruppi, voluto 0", len(got))
 	}
 }

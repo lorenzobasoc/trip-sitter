@@ -70,7 +70,7 @@ func TestBaseHarnessOmitsNewComponent(t *testing.T) {
 	cart := map[string]Scenario{"pieno": {"items": []any{}}}
 	all := map[string]map[string]Scenario{"Cart": cart, "DateFilter": {"default": {}}}
 	base := t.TempDir()
-	if err := WriteHarness(base, map[string]map[string]Scenario{"Cart": cart}, nil, nil); err != nil {
+	if err := WriteHarness(base, BaseComponents(all, map[string]bool{"DateFilter": true}), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	head := t.TempDir()

@@ -182,7 +182,7 @@ func serveRound(ctx context.Context, dir string, r *review.Round, stderr io.Writ
 }
 
 // startPreviews avvia l'anteprima di base e quella di head dei componenti toccati. Il base non riceve i componenti
-// nuovi: non esistono alla base, e il loro import farebbe fallire l'intera anteprima. stop ferma i processi.
+// nuovi (preview.BaseComponents). Se una anteprima non parte, l'altra parte lo stesso: stop ferma i processi avviati.
 func startPreviews(ctx context.Context, dir string, r *review.Round, stderr io.Writer) (pv web.Previews, stop func()) {
 	pv, stop = web.Previews{}, func() {}
 	if len(r.Components) == 0 {
@@ -194,55 +194,38 @@ func startPreviews(ctx context.Context, dir string, r *review.Round, stderr io.W
 		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
 		return pv, stop
 	}
-	baseDir, err := workspace.PrepareBase(dir, cfg)
-	if err != nil {
-		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
-		return pv, stop
-	}
 	isNew := map[string]bool{}
 	for _, a := range r.Affected {
 		isNew[a.Name] = a.New
 	}
-	var baseNames []string
+	headComps := make(map[string]map[string]preview.Scenario, len(r.Components))
 	for _, c := range r.Components {
-		if !isNew[c] {
-			baseNames = append(baseNames, c)
+		sc, err := preview.LoadFixtures(stateDir, c)
+		if err != nil {
+			fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
+			return pv, stop
 		}
-	}
-	comps := func(names []string) (map[string]map[string]preview.Scenario, error) {
-		out := make(map[string]map[string]preview.Scenario, len(names))
-		for _, c := range names {
-			var err error
-			if out[c], err = preview.LoadFixtures(stateDir, c); err != nil {
-				return nil, err
-			}
-		}
-		return out, nil
-	}
-	headComps, err := comps(r.Components)
-	if err != nil {
-		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
-		return pv, stop
-	}
-	baseComps, err := comps(baseNames)
-	if err != nil {
-		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
-		return pv, stop
+		headComps[c] = sc
 	}
 	logDir := filepath.Join(stateDir, "logs")
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		fmt.Fprintf(stderr, "avviso: anteprime non avviate (%v)\n", err)
 		return pv, stop
 	}
-	sides := []struct {
+	type side struct {
 		name, dir string
+		slot      int // 0 base, 1 head: indice dell'URL in web.Previews
 		comps     map[string]map[string]preview.Scenario
 		port      int
 		recorded  []model.Response
-	}{
-		{"base", filepath.Join(baseDir, cfg.Frontend.Dir), baseComps, cfg.Frontend.Ports[0], r.Base},
-		{"head", filepath.Join(dir, cfg.Frontend.Dir), headComps, cfg.Frontend.Ports[1], r.Head},
 	}
+	var sides []side
+	if baseDir, err := workspace.PrepareBase(dir, cfg); err != nil {
+		fmt.Fprintf(stderr, "avviso: anteprima base non avviata (%v)\n", err)
+	} else {
+		sides = append(sides, side{"base", filepath.Join(baseDir, cfg.Frontend.Dir), 0, preview.BaseComponents(headComps, isNew), cfg.Frontend.Ports[0], r.Base})
+	}
+	sides = append(sides, side{"head", filepath.Join(dir, cfg.Frontend.Dir), 1, headComps, cfg.Frontend.Ports[1], r.Head})
 	var procs []func()
 	stop = func() {
 		for _, p := range procs {
@@ -250,20 +233,20 @@ func startPreviews(ctx context.Context, dir string, r *review.Round, stderr io.W
 		}
 	}
 	urls := make(map[string][2]string, len(r.Components))
-	for i, side := range sides {
+	for _, side := range sides {
 		if err := preview.WriteHarness(side.dir, side.comps, byRequest(side.recorded), r.Requests); err != nil {
 			fmt.Fprintf(stderr, "avviso: anteprima %s non avviata (%v)\n", side.name, err)
-			return pv, stop
+			continue
 		}
 		p, err := preview.Start(ctx, side.dir, side.port, filepath.Join(logDir, "preview-"+side.name+".log"))
 		if err != nil {
 			fmt.Fprintf(stderr, "avviso: anteprima %s non avviata (%v)\n", side.name, err)
-			return pv, stop
+			continue
 		}
 		procs = append(procs, func() { _ = p.Stop() })
 		for name := range side.comps {
 			u := urls[name]
-			u[i] = fmt.Sprintf("http://127.0.0.1:%d/?component=%s", side.port, name)
+			u[side.slot] = fmt.Sprintf("http://127.0.0.1:%d/?component=%s", side.port, name)
 			urls[name] = u
 		}
 	}

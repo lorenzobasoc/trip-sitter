@@ -85,6 +85,18 @@ type harnessData struct {
 	Responses  string
 }
 
+// BaseComponents toglie dall'anteprima di base i componenti nuovi (solo in head): non esistono alla base e il loro
+// import farebbe fallire l'intera anteprima.
+func BaseComponents(all map[string]map[string]Scenario, isNew map[string]bool) map[string]map[string]Scenario {
+	out := make(map[string]map[string]Scenario, len(all))
+	for name, sc := range all {
+		if !isNew[name] {
+			out[name] = sc
+		}
+	}
+	return out
+}
+
 // WriteHarness genera i due file di anteprima nella directory frontend dedicata.
 func WriteHarness(frontendDir string, comps map[string]map[string]Scenario, recorded map[string]model.Response, reqs []model.Request) error {
 	if err := ensureHarnessDir(frontendDir); err != nil {

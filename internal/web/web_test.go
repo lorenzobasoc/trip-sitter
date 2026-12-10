@@ -1241,3 +1241,10 @@ func TestElementCommentCarriesIntentID(t *testing.T) {
 		t.Fatalf("prove del commento = %v, voluto intent_id sconto-15", open)
 	}
 }
+
+// clearEntries toglie le voci del giro di prova: il giro è senza modifiche.
+func clearEntries(r *review.Round) {
+	r.ByIntent = map[string][]intent.Hunk{}
+	r.Undeclared = nil
+	r.Changes = nil
+}

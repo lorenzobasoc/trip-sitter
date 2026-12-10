@@ -69,7 +69,8 @@ async function compare(job) {
   let same = null;
   if (base && head) {
     const [b, h] = [await settled(base), await settled(head)];
-    if (b !== null && h !== null) same = b === h;
+    // Un #root vuoto vuol dire che l'anteprima non ha reso: non è un confronto, e non diventa "identico".
+    if (b && h) same = b === h;
   }
   base?.remove();
   head?.remove();
@@ -82,12 +83,26 @@ async function compare(job) {
   return res.ok;
 }
 
+// Una casella con testo (anche nell'anteprima in linea, stessa origine) vuol dire un commento in scrittura: si aspetta.
+function typing() {
+  const docs = [document, ...[...document.querySelectorAll("iframe")].map((f) => f.contentDocument)];
+  return docs.some((doc) => doc && [...doc.querySelectorAll("textarea")].some((t) => t.value !== ""));
+}
+
+function reloadWhenIdle() {
+  if (typing()) {
+    setTimeout(reloadWhenIdle, 3000);
+    return;
+  }
+  location.reload();
+}
+
 async function run() {
   let posted = false;
   for (const job of jobs) {
     if (await compare(job)) posted = true;
   }
-  if (posted) location.reload();
+  if (posted) reloadWhenIdle();
 }
 
 if (jobs.length) run();
