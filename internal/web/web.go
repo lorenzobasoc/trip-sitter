@@ -198,10 +198,11 @@ type shellData struct {
 	Cards                  []Card
 	Head                   Heading
 	Tests                  *testsPage // solo la pagina Tests
+	Map                    *mapPage   // solo la pagina Endpoint map
 }
 
-// page rende una pagina della shell; active è il numero (1-4) della card corrente, tests il corpo della pagina Tests.
-func (s *server) page(w http.ResponseWriter, title string, active int, head Heading, tests *testsPage) {
+// page rende una pagina della shell; active è il numero (1-4) della card corrente, tests e m il corpo delle pagine Tests e Endpoint map.
+func (s *server) page(w http.ResponseWriter, title string, active int, head Heading, tests *testsPage, m *mapPage) {
 	s.mu.Lock()
 	cs := cards(s.r, active)
 	round := s.r.N
@@ -217,6 +218,7 @@ func (s *server) page(w http.ResponseWriter, title string, active int, head Head
 		Cards:   cs,
 		Head:    head,
 		Tests:   tests,
+		Map:     m,
 	})
 }
 
@@ -237,7 +239,7 @@ func (s *server) tests(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	body := testsOf(s.r)
 	s.mu.Unlock()
-	s.page(w, "Tests", 1, Heading{Title: "Tests"}, body)
+	s.page(w, "Tests", 1, Heading{Title: "Tests"}, body, nil)
 }
 
 // testsPage è il corpo della pagina Tests: esiti dei tool, comandi registrati, richieste e endpoint non testati.
@@ -291,7 +293,7 @@ func (s *server) backend(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend", Active: true}, {Label: "Endpoint map", Href: "/backend/map"}}}, nil)
+	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend", Active: true}, {Label: "Endpoint map", Href: "/backend/map"}}}, nil, nil)
 }
 
 func (s *server) backendMap(w http.ResponseWriter, req *http.Request) {
@@ -299,7 +301,26 @@ func (s *server) backendMap(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend"}, {Label: "Endpoint map", Href: "/backend/map", Active: true}}}, nil)
+	s.mu.Lock()
+	m := mapOf(s.r, req.URL.Query().Get("endpoint"))
+	s.mu.Unlock()
+	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend"}, {Label: "Endpoint map", Href: "/backend/map", Active: true}}}, nil, m)
+}
+
+// mapPage è il corpo della pagina Endpoint map: i gruppi e, se l'endpoint esiste, il suo dettaglio.
+type mapPage struct {
+	Groups   []endpointGroup
+	Selected *endpointNode
+	Pipe     []pipeNode
+}
+
+func mapOf(r *review.Round, endpoint string) *mapPage {
+	p := &mapPage{Groups: endpointMap(r)}
+	if n, ok := findNode(r, endpoint); ok {
+		p.Selected = &n
+		p.Pipe = pipeline(r, endpoint)
+	}
+	return p
 }
 
 func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
@@ -307,7 +328,7 @@ func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend", Active: true}, {Label: "Components", Href: "/frontend/components"}}}, nil)
+	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend", Active: true}, {Label: "Components", Href: "/frontend/components"}}}, nil, nil)
 }
 
 func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
@@ -315,12 +336,12 @@ func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}}, nil)
+	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}}, nil, nil)
 }
 
 // recap è segnaposto: l'unica decisione del round (APPROVE ROUND, SEND BACK) arriva col Task 5.
 func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
-	s.page(w, "Recap", 4, Heading{Title: "Recap", Primary: Action{Label: "APPROVE ROUND"}}, nil)
+	s.page(w, "Recap", 4, Heading{Title: "Recap", Primary: Action{Label: "APPROVE ROUND"}}, nil, nil)
 }
 
 func (s *server) index(w http.ResponseWriter, req *http.Request) {

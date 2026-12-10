@@ -30,3 +30,44 @@
 
 {{define "row"}}<div class="row" data-state="{{.State}}"><span class="row-name">{{.Name}}</span><span class="row-value">{{.Value}}</span>{{with .Label}}<span class="row-state">{{.}}</span>{{end}}</div>
 {{end}}
+
+{{define "map"}}<div class="map-head">
+  <h2 class="section-title">By resource</h2>
+  <ul class="legend" aria-label="Legend">
+    <li data-state="changed">changed</li>
+    <li data-state="new">new</li>
+    <li data-state="removed">removed</li>
+    <li data-state="same">unchanged</li>
+    <li data-state="untested">untested</li>
+  </ul>
+</div>
+<div class="groups">
+{{range .Groups}}<section class="frame">
+  <h3 class="frame-title">{{.Name}}</h3>
+  {{range .Nodes}}<a class="node" data-state="{{.State}}" href="/backend/map?endpoint={{.Method}}%20{{.Path}}"{{if and $.Selected (eq .Key $.Selected.Key)}} aria-current="true"{{end}}>
+    <span class="node-method">{{.Method}}</span>
+    <span class="node-path">{{.Path}}</span>
+    {{template "nodeMeta" .}}{{if and $.Selected (eq .Key $.Selected.Key)}} ◀{{end}}
+  </a>
+  {{end}}
+</section>
+{{end}}</div>
+{{with .Selected}}<div class="detail-head" data-state="{{.State}}">
+  <div class="detail-name">
+    <h2 class="detail-title"><span class="caret">&gt;</span> {{.Method}} {{.Path}}</h2>
+    <p class="detail-sub">path of a recorded request · before and after</p>
+  </div>
+  <span class="detail-meta">{{template "nodeMeta" .}}</span>
+</div>
+{{if .Requests}}<div class="pipe">
+  {{range $i, $n := $.Pipe}}{{if $i}}<span class="pipe-arrow" aria-hidden="true">──▶</span>{{end}}
+  <section class="frame pipe-node" data-diverges="{{$n.Diverges}}">
+    <h3 class="frame-title">{{$n.Title}}</h3>
+    {{range $n.Lines}}<p class="pipe-line" data-side="{{.Side}}">{{if eq .Side "base"}}- {{else if eq .Side "head"}}+ {{end}}{{.Text}}</p>{{end}}
+    {{if $n.Diverges}}<p class="pipe-diverge">diverges here</p>{{end}}
+  </section>
+  {{end}}
+</div>{{else}}<p class="line">no request reaches it</p>{{end}}
+{{end}}{{end}}
+
+{{define "nodeMeta"}}<span class="node-meta">{{if eq .State "changed"}}{{.Diffs}} {{if eq .Diffs 1}}difference{{else}}differences{{end}} · {{.Requests}} req{{else if eq .State "new"}}new · {{.Requests}} req{{else if eq .State "removed"}}removed{{else if eq .State "same"}}unchanged · {{.Requests}} req{{else}}no requests{{end}}</span>{{end}}

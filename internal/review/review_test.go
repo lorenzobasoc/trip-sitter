@@ -233,3 +233,21 @@ func TestRunSuggestsRules(t *testing.T) {
 		t.Fatalf("SuggestedRules = %+v, atteso %+v", r.SuggestedRules, want)
 	}
 }
+
+func TestRunFillsEndpoints(t *testing.T) {
+	testutil.RequireDeps(t)
+	dir := testutil.NewSampleRepo(t)
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Backend.Port = freePort(t)
+	cfg.Reviewer.Disabled = true
+	r, err := Run(context.Background(), dir, cfg, testutil.BackendEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(r.Endpoints, "POST /checkout") || !slices.Contains(r.Endpoints, "GET /coupons") {
+		t.Fatalf("Endpoints = %v, voluti i template di head", r.Endpoints)
+	}
+}

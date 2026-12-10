@@ -73,8 +73,10 @@ func TestManualServeFixture(t *testing.T) {
 	}
 	changes = append(changes,
 		model.Change{Key: callsKey, RequestID: "r004", Endpoint: "GET /rate", Kind: "calls", Base: `[{"method":"GET","url":"/rate","status":200}]`, Head: callsHead, Relevance: "high", Intents: []string{"rate-cache"}},
-		model.Change{Key: diff.Key("GET /cart/42", "added", "/items/1/discount", "10"), RequestID: "r005", Endpoint: "GET /cart/42", Kind: "added", Path: "/items/1/discount", Head: "10", Relevance: "medium", Intents: []string{"loyalty-discount"}},
+		model.Change{Key: diff.Key("GET /cart/{id}", "added", "/items/1/discount", "10"), RequestID: "r005", Endpoint: "GET /cart/{id}", Kind: "added", Path: "/items/1/discount", Head: "10", Relevance: "medium", Intents: []string{"loyalty-discount"}},
 		model.Change{Key: diff.Key("GET /users", "changed", "/0/created_at", `"2026-11-23T08:14:00Z"`), RequestID: "r006", Endpoint: "GET /users", Kind: "changed", Path: "/0/created_at", Base: `"2026-11-02T08:14:00Z"`, Head: `"2026-11-23T08:14:00Z"`, Relevance: "low", Approved: true, Undeclared: true},
+		model.Change{Key: diff.Key("POST /cart/{id}/items", "new-endpoint", "", ""), RequestID: "r008", Endpoint: "POST /cart/{id}/items", Kind: "new-endpoint", Relevance: "medium"},
+		model.Change{Key: diff.Key("DELETE /items/{id}", "removed-endpoint", "", ""), Endpoint: "DELETE /items/{id}", Kind: "removed-endpoint", Relevance: "high"},
 	)
 
 	var seed strings.Builder
@@ -95,10 +97,22 @@ func TestManualServeFixture(t *testing.T) {
 			{ID: "r004", Method: "GET", Path: "/rate"},
 			{ID: "r005", Method: "GET", Path: "/cart/42"},
 			{ID: "r006", Method: "GET", Path: "/users"},
+			{ID: "r007", Method: "GET", Path: "/health"},
+			{ID: "r008", Method: "POST", Path: "/cart/7/items"},
+		},
+		Base: []model.Response{
+			{RequestID: "r001", Status: 200, Queries: []string{"SELECT price FROM items WHERE cart_id = ?"}},
+			{RequestID: "r002", Status: 200}, {RequestID: "r003", Status: 200},
+			{RequestID: "r004", Status: 200, Calls: []model.Call{{Method: "GET", URL: "/rate", Status: 200}}},
+			{RequestID: "r005", Status: 200}, {RequestID: "r006", Status: 200}, {RequestID: "r007", Status: 200},
+			{RequestID: "r008", Status: 404},
 		},
 		Head: []model.Response{
-			{RequestID: "r001", Status: 200}, {RequestID: "r002", Status: 200}, {RequestID: "r003", Status: 200},
-			{RequestID: "r004", Status: 200}, {RequestID: "r005", Status: 200}, {RequestID: "r006", Status: 200},
+			{RequestID: "r001", Status: 200, Queries: []string{"SELECT price FROM items WHERE cart_id = ?", "SELECT tier FROM customers WHERE id = ?"}},
+			{RequestID: "r002", Status: 200}, {RequestID: "r003", Status: 200},
+			{RequestID: "r004", Status: 200, Calls: []model.Call{{Method: "GET", URL: "/rate", Status: 200}, {Method: "GET", URL: "/rate", Status: 200}}},
+			{RequestID: "r005", Status: 200}, {RequestID: "r006", Status: 200}, {RequestID: "r007", Status: 200},
+			{RequestID: "r008", Status: 201},
 		},
 		Changes: changes,
 		Intents: []intent.Intent{
@@ -114,6 +128,7 @@ func TestManualServeFixture(t *testing.T) {
 			{File: "frontend/src/components/Cart.tsx", Start: 12, End: 14, Text: `+  const [coupon, setCoupon] = useState("")`},
 		},
 		Components: []string{"Cart"},
+		Endpoints:  []string{"POST /cart/total", "GET /rate", "GET /cart/{id}", "POST /cart/{id}/items", "GET /users", "GET /health", "DELETE /cart/{id}"},
 		Untested:   []string{"DELETE /cart/{id}"},
 		Commands: []evidence.Command{
 			{Time: now, Command: "cd backend && pytest -q", ExitCode: &ok, Stdout: "...\n3 passed in 0.42s\n"},

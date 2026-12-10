@@ -43,11 +43,12 @@ type Round struct {
 	Undeclared []intent.Hunk            `json:"undeclared"`
 	Intents    []intent.Intent          `json:"intents"`
 	Components []string                 `json:"components"`
-	Decision   string                   `json:"decision"` // "" | "approved" | "sent_back"
-	Commands   []evidence.Command       `json:"commands"` // comandi Bash dell'agente dal giro precedente
-	Findings   []reviewer.Finding       `json:"findings"` // segnalazioni del revisore AI
-	Missed     []string                 `json:"missed"`   // Key delle change alte/medie che nessuna segnalazione cita
-	Untested   []string                 `json:"untested"` // template di head che nessuna richiesta raggiunge
+	Decision   string                   `json:"decision"`  // "" | "approved" | "sent_back"
+	Commands   []evidence.Command       `json:"commands"`  // comandi Bash dell'agente dal giro precedente
+	Findings   []reviewer.Finding       `json:"findings"`  // segnalazioni del revisore AI
+	Missed     []string                 `json:"missed"`    // Key delle change alte/medie che nessuna segnalazione cita
+	Untested   []string                 `json:"untested"`  // template di head che nessuna richiesta raggiunge
+	Endpoints  []string                 `json:"endpoints"` // template OpenAPI di head
 	// SuggestedRules: regole proposte dalle approvazioni ripetute (feature 13), calcolate a ogni giro.
 	SuggestedRules []rules.Rule `json:"suggested_rules"`
 	// ReviewerError: revisore non disponibile (il giro va avanti comunque).
@@ -185,6 +186,7 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	if err != nil {
 		return fmt.Errorf("head: %w", err)
 	}
+	r.Endpoints = headTpl
 
 	// Gli endpoint si nominano con i template di head, poi quelli di base (per i rimossi).
 	templates := slices.Concat(headTpl, baseTpl)
