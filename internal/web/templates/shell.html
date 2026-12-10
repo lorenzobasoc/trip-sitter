@@ -10,7 +10,7 @@
 <header class="bar">
   <img class="logo" src="/static/logo.svg" alt="" width="60" height="46">
   <span class="name">TRIP-SITTER</span>
-  <span class="ctx">{{.Project}} · round {{.Round}}</span>
+  <span class="ctx"><strong>{{.Project}}</strong>{{with .Branch}}<span class="dot">·</span><span>{{.}}</span>{{end}}<span class="dot">·</span><strong class="round-n">R{{.Round}}</strong></span>
 </header>
 <nav class="steps" aria-label="Review steps">
 {{range .Cards}}{{template "card" .}}
@@ -18,7 +18,7 @@
 <main class="page">
 {{template "page" .}}
 </main>
-<footer class="prompt"><span class="prompt-line">&gt; {{.Prompt}}<span class="cursor" aria-hidden="true"></span></span></footer>
+<footer class="prompt"><span class="caret">&gt;</span><span class="cursor" aria-hidden="true"></span></footer>
 </body>
 </html>{{end}}
 

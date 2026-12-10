@@ -28,6 +28,7 @@ import (
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/reviewer"
 	"trip-sitter/internal/rules"
+	"trip-sitter/internal/workspace"
 )
 
 // URL è la pagina della review; Serve ascolta su questo indirizzo.
@@ -78,6 +79,8 @@ var verdictStyles = map[string]verdictStyle{
 
 type server struct {
 	stateDir string
+	project  string // nome della cartella del progetto
+	branch   string // ramo git del progetto; "" se non è un repository
 	r        *review.Round
 	pv       Previews
 	decided  chan<- string
@@ -87,7 +90,7 @@ type server struct {
 
 // Handler serve le rotte della review. La decisione viene inviata su decided al più una volta.
 func Handler(stateDir string, r *review.Round, pv Previews, decided chan<- string) http.Handler {
-	s := &server{stateDir: stateDir, r: r, pv: pv, decided: decided}
+	s := &server{stateDir: stateDir, project: filepath.Base(filepath.Dir(stateDir)), branch: branchOf(stateDir), r: r, pv: pv, decided: decided}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /legacy", s.index) // ponytail: vecchia pagina, rimossa al Task 9
@@ -172,9 +175,25 @@ type commandView struct {
 	Stderr  string
 }
 
+// branchOf legge il ramo git del progetto; "" se la cartella non è un repository.
+func branchOf(stateDir string) string {
+	out, err := workspace.Git(filepath.Dir(stateDir), "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// sides dice quali lati hanno modifiche, letto sotto lock.
+func (s *server) sides() (be, fe bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return sidesOf(s.r)
+}
+
 // shellData è il contesto di ogni pagina della shell.
 type shellData struct {
-	Title, Project, Prompt string
+	Title, Project, Branch string
 	Round                  int
 	Cards                  []Card
 	Head                   Heading
@@ -182,14 +201,18 @@ type shellData struct {
 
 // page rende una pagina della shell; active è il numero (1-4) della card corrente.
 func (s *server) page(w http.ResponseWriter, title string, active int, head Heading) {
+	s.mu.Lock()
 	cs := cards(s.r, active)
+	round := s.r.N
+	s.mu.Unlock()
 	if head.Primary.Label == "" {
 		head.Primary = nextAction(cs, active)
 	}
 	s.render(w, shellTmpl, shellData{
-		Title:   fmt.Sprintf("trip-sitter · %s · round %d", title, s.r.N),
-		Project: filepath.Base(filepath.Dir(s.stateDir)),
-		Round:   s.r.N,
+		Title:   fmt.Sprintf("trip-sitter · %s · round %d", title, round),
+		Project: s.project,
+		Branch:  s.branch,
+		Round:   round,
 		Cards:   cs,
 		Head:    head,
 	})
@@ -197,7 +220,7 @@ func (s *server) page(w http.ResponseWriter, title string, active int, head Head
 
 // root va al primo lato con modifiche (backend prima); senza modifiche mostra il Recap.
 func (s *server) root(w http.ResponseWriter, req *http.Request) {
-	be, fe := sidesOf(s.r)
+	be, fe := s.sides()
 	switch {
 	case be:
 		http.Redirect(w, req, "/backend", http.StatusFound)
@@ -213,7 +236,7 @@ func (s *server) tests(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) backend(w http.ResponseWriter, req *http.Request) {
-	if !s.r.Area.BE {
+	if be, _ := s.sides(); !be {
 		http.NotFound(w, req)
 		return
 	}
@@ -221,7 +244,7 @@ func (s *server) backend(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *server) backendMap(w http.ResponseWriter, req *http.Request) {
-	if !s.r.Area.BE {
+	if be, _ := s.sides(); !be {
 		http.NotFound(w, req)
 		return
 	}
@@ -229,7 +252,7 @@ func (s *server) backendMap(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
-	if !s.r.Area.FE {
+	if _, fe := s.sides(); !fe {
 		http.NotFound(w, req)
 		return
 	}
@@ -237,7 +260,7 @@ func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
-	if !s.r.Area.FE {
+	if _, fe := s.sides(); !fe {
 		http.NotFound(w, req)
 		return
 	}

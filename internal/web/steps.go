@@ -69,7 +69,7 @@ func cards(r *review.Round, active int) []Card {
 func nextAction(cs []Card, active int) Action {
 	for _, c := range cs[active:] {
 		if c.Href != "" {
-			return Action{Label: "NEXT · " + c.Title, Href: c.Href}
+			return Action{Label: "NEXT · " + c.Title + " ▶", Href: c.Href}
 		}
 	}
 	return Action{}

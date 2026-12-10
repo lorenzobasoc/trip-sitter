@@ -20,6 +20,7 @@ import (
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/reviewer"
 	"trip-sitter/internal/rules"
+	"trip-sitter/internal/workspace"
 )
 
 // Pagine del componente Cart: base senza sconto, head con la riga "Loyalty −10%" in più.
@@ -86,6 +87,7 @@ func TestManualServeFixture(t *testing.T) {
 	r := &review.Round{
 		N:         3,
 		CreatedAt: now,
+		Area:      workspace.Area{BE: true, FE: true},
 		Requests: []model.Request{
 			{ID: "r001", Method: "POST", Path: "/cart/total"},
 			{ID: "r002", Method: "POST", Path: "/cart/total"},

@@ -9,7 +9,7 @@
 <body class="fe-page" data-component="{{.Component}}" data-scenario="{{.Scenario}}">
 <header class="top">
   <div class="top-row">
-    <a class="round sc fe-back" href="/">← Round {{.Round}}</a>
+    <a class="round sc fe-back" href="/legacy">← Round {{.Round}}</a>
     <h1 class="fe-name">{{.Component}}</h1>
     <form method="get" class="fe-scenario">
       <label class="sc">Scenario <select name="scenario">{{range .Scenarios}}<option value="{{.}}"{{if eq . $.Scenario}} selected{{end}}>{{.}}</option>{{end}}</select></label>

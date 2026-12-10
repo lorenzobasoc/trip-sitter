@@ -63,7 +63,7 @@ func TestShellHasLogoRoundAndFourCards(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Area = workspace.Area{BE: true, FE: true}
 	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/backend", "").Body.String()
-	for _, want := range []string{"/static/logo.svg", "round 1"} {
+	for _, want := range []string{"/static/logo.svg", "round 1", `round-n">R1<`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("la shell non contiene %q", want)
 		}
@@ -114,6 +114,11 @@ func TestCardGlyphAndLabelNotColorOnly(t *testing.T) {
 		if got := (Card{State: state}).Label(); got != label {
 			t.Fatalf("stato %q: etichetta %q, attesa %q", state, got, label)
 		}
+	}
+	r, stateDir := testRound(t)
+	r.Area = workspace.Area{BE: true}
+	if body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/backend", "").Body.String(); !strings.Contains(body, "! TO REVIEW") {
+		t.Fatalf("la pagina renderizzata non contiene l'etichetta \"! TO REVIEW\"")
 	}
 }
 
