@@ -81,10 +81,7 @@ func changePageOf(r *review.Round, gs []group, open []feedback.Comment, param st
 		cur = n - 1
 	}
 	g := gs[cur]
-	p := &changePage{Pos: cur + 1, Total: len(gs), Letter: g.Letter, Title: g.Title, Note: g.Note, Next: nextChange(gs, cur), State: "approved"}
-	if groupOpen(g) {
-		p.State = "to review: not approved yet"
-	}
+	p := &changePage{Pos: cur + 1, Total: len(gs), Letter: g.Letter, Title: g.Title, Note: g.Note, Next: nextChange(gs, cur), State: groupState(g)}
 	if g.Intent != nil {
 		p.Intent = g.Intent.ID
 		p.Notes = notesFor(open, "intent", g.Intent.ID)
@@ -128,7 +125,7 @@ func groupInfo(g group, ignored int) string {
 		switch e.Kind {
 		case "change":
 			changes++
-		case "undeclared":
+		case "undeclared", "hunk":
 			hunks++
 		case "finding":
 			problems++
@@ -152,12 +149,30 @@ func groupInfo(g group, ignored int) string {
 	if g.Letter == "X" && ignored > 0 {
 		parts = append(parts, counted(ignored, "import hunk")+" ignored")
 	}
-	state := "approved"
-	if groupOpen(g) {
-		state = "to review"
-	}
-	parts = append(parts, state)
+	parts = append(parts, groupShort(g))
 	return strings.Join(parts, " · ")
+}
+
+// groupState è lo stato del gruppo nella pagina: senza voci non c'è niente da approvare.
+func groupState(g group) string {
+	switch {
+	case len(g.Entries) == 0:
+		return "nothing to review"
+	case groupOpen(g):
+		return "to review: not approved yet"
+	}
+	return "approved"
+}
+
+// groupShort è lo stato del gruppo nella riga chiusa.
+func groupShort(g group) string {
+	switch {
+	case len(g.Entries) == 0:
+		return "nothing to review"
+	case groupOpen(g):
+		return "to review"
+	}
+	return "approved"
 }
 
 // hunksOf raccoglie gli hunk del gruppo (quelli dell'intento e i non dichiarati) con i commenti sulle righe.

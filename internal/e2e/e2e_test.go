@@ -278,6 +278,16 @@ func TestValidationSample(t *testing.T) {
 		}
 		r2.Changes[i].Approved = true
 	}
+	// Una segnalazione confermata si approva da sé, come la sua voce nella pagina: la change che la prova non basta.
+	for _, f := range r2.Findings {
+		if f.Status != "confirmed" {
+			continue
+		}
+		if err := review.ApproveRefs(stateDir, []string{review.FindingKey(f)}); err != nil {
+			t.Fatal(err)
+		}
+		r2.ApprovedRefs = append(r2.ApprovedRefs, review.FindingKey(f))
+	}
 	if v := review.ComputeVerdict(r2); v.Level != "check" {
 		t.Errorf("dopo aver approvato tutte le change: verdetto %q %v, voluto check (resta la modifica non dichiarata). change:\n%s",
 			v.Level, v.Reasons, dump(r2))

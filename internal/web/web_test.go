@@ -776,8 +776,9 @@ func TestConfirmedFindingWithOpenCommentStaysOpen(t *testing.T) {
 		t.Fatalf("la segnalazione non è nel gruppo A")
 		return ""
 	}
+	r.ApprovedRefs = []string{review.FindingKey(r.Findings[0])}
 	if got := stateOfFinding(nil); got != "approved" {
-		t.Fatalf("senza commenti la segnalazione è %q, voluto approved", got)
+		t.Fatalf("approvata la segnalazione, senza commenti è %q, voluto approved", got)
 	}
 	open, err := feedback.Add(stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "finding", Ref: "f001"}, Text: "not yet"})
 	if err != nil {
@@ -821,5 +822,78 @@ func TestIgnoredImportsShownWithEmptyUndeclared(t *testing.T) {
 	gs := pageGroups(r, nil)
 	if len(gs) != 1 || gs[0].Letter != "X" || !strings.Contains(groupInfo(gs[0], r.IgnoredImports), "2 import hunks ignored") {
 		t.Fatalf("gruppi = %+v, voluto il solo gruppo X con \"2 import hunks ignored\"", gs)
+	}
+}
+
+// findingEntryOf è la voce segnalazione del gruppo, o fallisce se non c'è.
+func findingEntryOf(t *testing.T, g group) entry {
+	t.Helper()
+	for _, e := range g.Entries {
+		if e.Kind == "finding" {
+			return e
+		}
+	}
+	t.Fatalf("il gruppo %s non ha segnalazioni: %+v", g.Letter, g.Entries)
+	return entry{}
+}
+
+// Una segnalazione confermata non è approvata da sola: la change che la prova approvata non basta.
+func TestFindingConfirmedByApprovedChangeStaysOpen(t *testing.T) {
+	r, _ := linesRound(t)
+	r.Changes[0].Approved = true
+	r.Findings = []reviewer.Finding{{ID: "f001", File: "backend/trips.py", Line: 36, Text: "x", Status: "confirmed", ConfirmedBy: []string{"k1"}}}
+	if e := findingEntryOf(t, groupAt(pageGroups(r, nil), "A")); e.State != "open" {
+		t.Fatalf("segnalazione confermata da una change approvata è %q, voluto open", e.State)
+	}
+	if !slices.Contains(review.Blocking(r).Findings, "f001") {
+		t.Fatalf("la segnalazione non approvata deve bloccare il verdetto")
+	}
+}
+
+// Una segnalazione si sposta con l'hunk non dichiarato anche quando l'hunk è approvato: resta nel gruppo X.
+func TestFindingStaysWithApprovedUndeclaredHunk(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true},
+		Undeclared: []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12, Text: "+created = 1"}},
+		Findings:   []reviewer.Finding{{ID: "f001", File: "backend/main.py", Line: 11, Text: "x", Status: "unverified"}},
+	}
+	r.ApprovedRefs = []string{review.HunkKey(r.Undeclared[0])}
+	gs := pageGroups(r, nil)
+	if e := findingEntryOf(t, groupAt(gs, "X")); e.Ref != "f001" {
+		t.Fatalf("la segnalazione non è nel gruppo X: %+v", gs)
+	}
+}
+
+// Un intento senza hunk e senza change non è "approved": non c'è niente da approvare.
+func TestEmptyIntentSaysNothingToReview(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, Intents: []intent.Intent{{ID: "a", Title: "Sconto"}}}
+	gs := pageGroups(r, nil)
+	cp, ok := changePageOf(r, gs, nil, "1")
+	if !ok || cp.State != "nothing to review" {
+		t.Fatalf("stato pagina = %+v, voluto \"nothing to review\"", cp)
+	}
+	if info := groupInfo(gs[0], 0); !strings.HasSuffix(info, "nothing to review") {
+		t.Fatalf("riga del gruppo = %q, voluto \"nothing to review\" in fondo", info)
+	}
+}
+
+// Il gruppo X vuoto resta per gli import ignorati: anche lui dice "nothing to review".
+func TestEmptyUndeclaredGroupSaysNothingToReview(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, IgnoredImports: 2}
+	gs := pageGroups(r, nil)
+	cp, ok := changePageOf(r, gs, nil, "1")
+	if !ok || cp.State != "nothing to review" {
+		t.Fatalf("stato pagina = %+v, voluto \"nothing to review\"", cp)
+	}
+	if info := groupInfo(gs[0], 2); !strings.HasSuffix(info, "nothing to review") {
+		t.Fatalf("riga del gruppo = %q, voluto \"nothing to review\" in fondo", info)
+	}
+}
+
+// La riga del gruppo conta gli hunk dell'intento come gli hunk non dichiarati.
+func TestGroupInfoCountsIntentHunks(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, Intents: []intent.Intent{{ID: "a", Title: "Sconto"}},
+		ByIntent: map[string][]intent.Hunk{"a": {{File: "backend/pricing.py", Start: 3, End: 4, Text: "+RATE = 0.15"}}}}
+	if info := groupInfo(groupAt(pageGroups(r, nil), "A"), 0); !strings.Contains(info, "1 hunk") {
+		t.Fatalf("riga del gruppo = %q, voluto \"1 hunk\"", info)
 	}
 }

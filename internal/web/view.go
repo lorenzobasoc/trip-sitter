@@ -164,14 +164,14 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 		key := review.FindingKey(f.Finding)
 		held := commented(entry{Kind: "finding", Ref: f.ID}, open)
 		g := slices.IndexFunc(gs[:n], func(gr group) bool { return covers(gr.Hunks, f.File, f.Line) })
-		if g < 0 && covers(b.Undeclared, f.File, f.Line) {
+		if g < 0 && covers(r.Undeclared, f.File, f.Line) {
 			g = x
 		}
 		// Riga fuori dagli hunk ma nello stesso file: va all'intento che tocca il file, altrimenti a X.
 		if g < 0 {
 			g = slices.IndexFunc(gs[:n], func(gr group) bool { return inFile(gr.Hunks, f.File) })
 		}
-		if g < 0 && inFile(b.Undeclared, f.File) {
+		if g < 0 && inFile(r.Undeclared, f.File) {
 			g = x
 		}
 		if g < 0 {
@@ -179,8 +179,8 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 		}
 		st := "open"
 		switch {
-		case held: // un commento aperto la tiene aperta, anche se la change che la prova è approvata
-		case slices.Contains(r.ApprovedRefs, key), f.Status == "confirmed" && !slices.Contains(b.Findings, f.ID) && provedByApproved(changes, f.ConfirmedBy):
+		case held: // un commento aperto la tiene aperta
+		case slices.Contains(r.ApprovedRefs, key): // approvata da sola: la change che la prova non basta
 			st = "approved"
 		case f.Status == "unverified":
 			st = "unverified"
@@ -240,11 +240,6 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 	return slices.DeleteFunc(gs, func(g group) bool {
 		return g.Intent == nil && len(g.Entries) == 0 && (g.Letter != "X" || r.IgnoredImports == 0)
 	})
-}
-
-// provedByApproved dice se una change che prova la segnalazione è approvata: solo allora la segnalazione confermata si chiude.
-func provedByApproved(changes []changeView, confirmedBy []string) bool {
-	return slices.ContainsFunc(changes, func(c changeView) bool { return c.Approved && slices.Contains(confirmedBy, c.Key) })
 }
 
 // commented dice se una voce ha un commento aperto: il suo, o un commento di riga dentro il suo hunk.

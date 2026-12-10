@@ -46,9 +46,11 @@ func TestVerdictCheckUntested(t *testing.T) {
 }
 
 func TestVerdictReady(t *testing.T) {
+	f := reviewer.Finding{ID: "f001", File: "a.py", Text: "x", Status: "confirmed", ConfirmedBy: []string{"m1"}}
 	r := &Round{
-		Changes:  []model.Change{{Key: "m1", Relevance: "medium", Approved: true}, {Key: "l1", Relevance: "low"}},
-		Findings: []reviewer.Finding{{Status: "confirmed", ConfirmedBy: []string{"m1"}}},
+		Changes:      []model.Change{{Key: "m1", Relevance: "medium", Approved: true}, {Key: "l1", Relevance: "low"}},
+		Findings:     []reviewer.Finding{f},
+		ApprovedRefs: []string{FindingKey(f)},
 	}
 	for name, round := range map[string]*Round{"vuoto": {}, "tutto approvato": r} {
 		v := ComputeVerdict(round)
@@ -89,5 +91,17 @@ func TestBlockingKeysOnce(t *testing.T) {
 	r = &Round{Changes: []model.Change{{Key: "k", Relevance: "high", Approved: true}}}
 	if b := Blocking(r); len(b.High) != 0 {
 		t.Fatalf("High = %v, voluto vuoto", b.High)
+	}
+}
+
+// Una segnalazione confermata da una change approvata non è approvata da sola: blocca finché non si approva lei.
+func TestVerdictFindingNeedsItsOwnApproval(t *testing.T) {
+	f := reviewer.Finding{ID: "f001", File: "a.py", Text: "x", Status: "confirmed", ConfirmedBy: []string{"m1"}}
+	r := &Round{
+		Changes:  []model.Change{{Key: "m1", Relevance: "medium", Approved: true}},
+		Findings: []reviewer.Finding{f},
+	}
+	if v := ComputeVerdict(r); v.Level != "not_ready" || !hasReason(v, "1 open confirmed finding") {
+		t.Fatalf("verdict = %+v", v)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"trip-sitter/internal/intent"
-	"trip-sitter/internal/reviewer"
 )
 
 // Verdict dice se il giro è pronto per la PR. Non blocca lo Stop hook: è solo un'indicazione.
@@ -41,7 +40,7 @@ func Blocking(r *Round) Blockers {
 		}
 	}
 	for _, f := range r.Findings {
-		if f.Status == "confirmed" && isOpen(f, approved) && !slices.Contains(r.ApprovedRefs, FindingKey(f)) {
+		if f.Status == "confirmed" && !slices.Contains(r.ApprovedRefs, FindingKey(f)) {
 			b.Findings = append(b.Findings, f.ID)
 		}
 	}
@@ -89,16 +88,6 @@ func ComputeVerdict(r *Round) Verdict {
 		v.Reasons = []string{}
 	}
 	return v
-}
-
-// isOpen: almeno una ConfirmedBy è una change di r non approvata.
-func isOpen(f reviewer.Finding, approved map[string]bool) bool {
-	for _, k := range f.ConfirmedBy {
-		if ok, found := approved[k]; found && !ok {
-			return true
-		}
-	}
-	return false
 }
 
 // count: "1 <singolare>" o "N <plurale>".
