@@ -70,7 +70,7 @@ async function compare(job) {
   if (base && head) {
     const [b, h] = [await settled(base), await settled(head)];
     // Due #root vuoti non sono un confronto: nessun risultato. Se solo uno è vuoto, è diverso.
-    if (b || h) same = b === h;
+    if (b !== null && h !== null && (b || h)) same = b === h;
   }
   base?.remove();
   head?.remove();
