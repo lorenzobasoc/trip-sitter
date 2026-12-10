@@ -41,17 +41,17 @@ func Blocking(r *Round) Blockers {
 		}
 	}
 	for _, f := range r.Findings {
-		if f.Status == "confirmed" && isOpen(f, approved) && !slices.Contains(r.ApprovedRefs, f.ID) {
+		if f.Status == "confirmed" && isOpen(f, approved) && !slices.Contains(r.ApprovedRefs, FindingKey(f)) {
 			b.Findings = append(b.Findings, f.ID)
 		}
 	}
 	for _, h := range r.Undeclared {
-		if !slices.Contains(r.ApprovedRefs, HunkRef(h)) {
+		if !slices.Contains(r.ApprovedRefs, HunkKey(h)) {
 			b.Undeclared = append(b.Undeclared, h)
 		}
 	}
 	for _, e := range r.Untested {
-		if !slices.Contains(r.ApprovedRefs, e) {
+		if !slices.Contains(r.ApprovedRefs, UntestedKey(r.N, e)) {
 			b.Untested = append(b.Untested, e)
 		}
 	}

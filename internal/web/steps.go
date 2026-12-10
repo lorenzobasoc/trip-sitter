@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"trip-sitter/internal/evidence"
+	"trip-sitter/internal/feedback"
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
 )
@@ -57,10 +58,10 @@ func sidesOf(r *review.Round) (be, fe bool) { return r.Area.BE, r.Area.FE }
 
 // cards restituisce sempre quattro card; active è il numero (1-4) della pagina corrente.
 // Legge i dati che approve modifica: il chiamante tiene s.mu.
-func cards(r *review.Round, active int) []Card {
+func cards(r *review.Round, open []feedback.Comment, active int) []Card {
 	cs := []Card{
 		testCard(evidence.ParseTests(r.Commands)),
-		backendCard(r),
+		backendCard(r, open),
 		frontendCard(r),
 	}
 	cs = append(cs, recapCard(cs))
@@ -101,20 +102,20 @@ func testCard(runs []evidence.TestRun) Card {
 }
 
 // backendCard: fail se il lato after non risponde o ha uno status ≥ 500 non approvato; review se restano gruppi aperti.
-func backendCard(r *review.Round) Card {
+func backendCard(r *review.Round, open []feedback.Comment) Card {
 	be, _ := sidesOf(r)
 	if !be {
 		return Card{N: 2, Title: "BACKEND", State: "none", Big: "0 changes"}
 	}
 	c := Card{N: 2, Title: "BACKEND", Href: "/backend"}
-	open := openGroups(pageGroups(r))
+	n := openGroups(pageGroups(r, open))
 	switch {
 	case headDown(r):
 		c.State, c.Big = "fail", "after down"
 	case newServerError(r):
 		c.State, c.Big = "fail", "after 5xx"
-	case open > 0:
-		c.State, c.Big = "review", counted(open, "change")
+	case n > 0:
+		c.State, c.Big = "review", counted(n, "change")
 	default:
 		c.State, c.Big = "ok", "approved"
 	}

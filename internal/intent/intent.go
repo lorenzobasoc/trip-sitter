@@ -172,7 +172,8 @@ func parseDiff(out string) []Hunk {
 				h.Start, h.End = start+1, start+1
 			}
 		case inHunk:
-			if h != nil && line != "" {
+			// "\ No newline at end of file" non è una riga di codice: non entra nell'hunk.
+			if h != nil && line != "" && !strings.HasPrefix(line, `\`) {
 				body = append(body, line)
 			}
 		case strings.HasPrefix(line, "--- "):
@@ -228,5 +229,10 @@ func wholeFile(file string, data []byte) Hunk {
 	if n == 0 {
 		n = 1
 	}
-	return Hunk{File: file, Start: 1, End: n, Text: strings.TrimSuffix(text, "\n")}
+	// Ogni riga di un file non tracciato è aggiunta: come nel diff, ha il prefisso "+".
+	body := ""
+	if text != "" {
+		body = "+" + strings.ReplaceAll(strings.TrimSuffix(text, "\n"), "\n", "\n+")
+	}
+	return Hunk{File: file, Start: 1, End: n, Text: body}
 }

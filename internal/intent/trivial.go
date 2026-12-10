@@ -31,6 +31,10 @@ func IsImportOnly(h Hunk) bool {
 			continue
 		}
 		seen = true
+		t = stripTail(t, ext)
+		if strings.Contains(t, ";") { // più istruzioni sulla stessa riga: non è solo un import
+			return false
+		}
 		var ok bool
 		if ext == ".py" {
 			ok, inBlock = pyLine(t, inBlock)
@@ -42,6 +46,19 @@ func IsImportOnly(h Hunk) bool {
 		}
 	}
 	return seen && !inBlock
+}
+
+// stripTail toglie il commento finale e un ";" finale. Un "#" o un "//" dentro una stringa fa tagliare
+// troppo: la riga diventa "non banale", che è il lato sicuro.
+func stripTail(t, ext string) string {
+	marker := "//"
+	if ext == ".py" {
+		marker = "#"
+	}
+	if i := strings.Index(t, marker); i >= 0 {
+		t = t[:i]
+	}
+	return strings.TrimSuffix(strings.TrimSpace(t), ";")
 }
 
 func pyLine(t string, inBlock bool) (ok, open bool) {

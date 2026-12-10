@@ -22,7 +22,7 @@ type changePage struct {
 	Hunks      []hunkView
 	Behavior   []behaviorView
 	Problems   []problemView
-	Untested   []string
+	Untested   []untestedView
 	State      string     // "to review: not approved yet" | "approved"
 	Next       string     // pagina della modifica successiva con voci aperte, o il Recap
 	Others     []otherRow // gli altri gruppi, chiusi
@@ -32,13 +32,15 @@ type changePage struct {
 type hunkView struct {
 	File       string
 	Start, End int
+	Approved   bool
 	Lines      []lineView
 	Notes      []noteView // commenti sull'hunk intero o su un intervallo che non finisce su una riga +
 }
 
 type lineView struct {
 	codeLine
-	Notes []noteView
+	Commented bool // la riga sta dentro un intervallo commentato
+	Notes     []noteView
 }
 
 // noteView è un commento scritto: etichetta ("CHANGE", "PROBLEM", "LINES 36-37") e testo.
@@ -48,6 +50,11 @@ type behaviorView struct {
 	Name, Relevance, Before, After string
 	Approved                       bool
 	Notes                          []noteView
+}
+
+type untestedView struct {
+	Endpoint string
+	Approved bool
 }
 
 type problemView struct {
@@ -90,7 +97,7 @@ func changePageOf(r *review.Round, gs []group, open []feedback.Comment, param st
 		case "finding":
 			p.Problems = append(p.Problems, problemOf(e, open))
 		case "untested":
-			p.Untested = append(p.Untested, e.Endpoint)
+			p.Untested = append(p.Untested, untestedView{Endpoint: e.Endpoint, Approved: e.State == "approved"})
 		}
 	}
 	for i, o := range gs {
@@ -155,15 +162,13 @@ func groupInfo(g group, ignored int) string {
 
 // hunksOf raccoglie gli hunk del gruppo (quelli dell'intento e i non dichiarati) con i commenti sulle righe.
 func hunksOf(g group, open []feedback.Comment) []hunkView {
-	hs := slices.Clone(g.Hunks)
+	var out []hunkView
 	for _, e := range g.Entries {
-		if e.Hunk != nil {
-			hs = append(hs, *e.Hunk)
+		if e.Hunk == nil || (e.Kind != "hunk" && e.Kind != "undeclared") {
+			continue
 		}
-	}
-	out := make([]hunkView, 0, len(hs))
-	for _, h := range hs {
-		v := hunkView{File: h.File, Start: h.Start, End: h.End, Notes: notesFor(open, "undeclared", review.HunkRef(h))}
+		h := *e.Hunk
+		v := hunkView{File: h.File, Start: h.Start, End: h.End, Approved: e.State == "approved", Notes: notesFor(open, "undeclared", review.HunkRef(h))}
 		for _, l := range codeLines(h) {
 			v.Lines = append(v.Lines, lineView{codeLine: l})
 		}
@@ -174,6 +179,11 @@ func hunksOf(g group, open []feedback.Comment) []hunkView {
 			file, start, end, ok := parseLinesRef(c.Target.Ref)
 			if !ok || file != h.File || start < h.Start || end > h.End {
 				continue
+			}
+			for k := range v.Lines {
+				if l := &v.Lines[k]; l.Mark == "+" && l.N >= start && l.N <= end {
+					l.Commented = true
+				}
 			}
 			note := noteView{Label: fmt.Sprintf("LINES %d-%d", start, end), Text: c.Text}
 			if i := slices.IndexFunc(v.Lines, func(l lineView) bool { return l.Mark == "+" && l.N == end }); i >= 0 {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"maps"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -211,7 +212,13 @@ type pageBody struct {
 // page rende una pagina della shell; active è il numero (1-4) della card corrente.
 func (s *server) page(w http.ResponseWriter, title string, active int, head Heading, body pageBody) {
 	s.mu.Lock()
-	cs := cards(s.r, active)
+	open, err := feedback.Open(s.stateDir)
+	if err != nil {
+		s.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	cs := cards(s.r, open, active)
 	round := s.r.N
 	s.mu.Unlock()
 	if head.Primary.Label == "" {
@@ -307,10 +314,10 @@ func (s *server) backend(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	cp, ok := changePageOf(s.r, pageGroups(s.r), open, req.URL.Query().Get("change"))
+	cp, ok := changePageOf(s.r, pageGroups(s.r, open), open, req.URL.Query().Get("change"))
 	prompt := ""
 	if cp != nil && !cp.Empty {
-		prompt = fmt.Sprintf("%s written · %s still to review", counted(len(open), "comment"), counted(unapprovedChanges(s.r), "difference"))
+		prompt = fmt.Sprintf("%s written · %s still to review", counted(len(open), "comment"), counted(unapprovedChanges(s.r, open), "difference"))
 	}
 	s.mu.Unlock()
 	if !ok {
@@ -331,9 +338,9 @@ func (s *server) backend(w http.ResponseWriter, req *http.Request) {
 }
 
 // unapprovedChanges conta le Key delle change ancora da approvare (una per Key).
-func unapprovedChanges(r *review.Round) int {
+func unapprovedChanges(r *review.Round, open []feedback.Comment) int {
 	n := 0
-	for _, g := range pageGroups(r) {
+	for _, g := range pageGroups(r, open) {
 		for _, e := range g.Entries {
 			if e.Kind == "change" && e.State != "approved" {
 				n++
@@ -409,7 +416,7 @@ func (s *server) index(w http.ResponseWriter, req *http.Request) {
 		data.Commands = append(data.Commands, commandOf(c))
 	}
 	data.Findings = findingViews(s.r)
-	data.Groups = buildGroups(s.r, changeViews(s.r), data.Findings, review.Blocking(s.r))
+	data.Groups = buildGroups(s.r, changeViews(s.r), data.Findings, review.Blocking(s.r), open)
 	data.Blocking = blockingEntries(data.Groups)
 	data.OpenCount = len(data.Blocking)
 	data.Unmatched = placeRules(data.Groups, s.r.Changes, s.r.SuggestedRules)
@@ -486,10 +493,12 @@ func (s *server) fe(w http.ResponseWriter, req *http.Request) {
 }
 
 // approve approva una change (key) o tutte le voci di un gruppo (group) che non hanno un commento aperto.
+// Il gruppo è riferito al round mostrato (round): se non è più quello attuale il click è vecchio, 409.
 func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 	var body struct {
 		Key   string `json:"key"`
 		Group string `json:"group"`
+		Round int    `json:"round"`
 	}
 	if !decodeBody(w, req, &body) {
 		return
@@ -498,8 +507,16 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 	defer s.mu.Unlock()
 	var keys, refs []string
 	if body.Group != "" {
-		var err error
-		if keys, refs, err = s.groupEntries(body.Group); errors.Is(err, errUnknownGroup) {
+		if body.Round != s.r.N {
+			http.Error(w, fmt.Sprintf("round %d is not the current round %d", body.Round, s.r.N), http.StatusConflict)
+			return
+		}
+		open, err := feedback.Open(s.stateDir)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if keys, refs, err = s.groupEntries(body.Group, open); errors.Is(err, errUnknownGroup) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		} else if err != nil {
@@ -522,25 +539,21 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 
 var errUnknownGroup = errors.New("unknown group")
 
-// groupEntries elenca le Key e le altre voci del gruppo letter che non hanno un commento aperto; il chiamante tiene s.mu.
-func (s *server) groupEntries(letter string) (keys, refs []string, err error) {
-	gs := pageGroups(s.r)
+// groupEntries elenca le Key e le chiavi di approvazione delle voci del gruppo letter che non hanno un commento aperto; il chiamante tiene s.mu.
+func (s *server) groupEntries(letter string, open []feedback.Comment) (keys, refs []string, err error) {
+	gs := pageGroups(s.r, open)
 	i := slices.IndexFunc(gs, func(g group) bool { return g.Letter == letter })
 	if i < 0 {
 		return nil, nil, errUnknownGroup
 	}
-	open, err := feedback.Open(s.stateDir)
-	if err != nil {
-		return nil, nil, err
-	}
 	for _, e := range gs[i].Entries {
-		if slices.ContainsFunc(open, func(c feedback.Comment) bool { return c.Target.Kind == e.Kind && c.Target.Ref == e.Ref }) {
+		if commented(e, open) {
 			continue
 		}
 		if e.Kind == "change" {
 			keys = append(keys, e.Ref)
 		} else {
-			refs = append(refs, e.Ref)
+			refs = append(refs, e.Approval)
 		}
 	}
 	return keys, refs, nil
@@ -789,8 +802,13 @@ func (s *server) render(w http.ResponseWriter, t *template.Template, data any) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-// decodeBody legge il JSON della richiesta; in caso di errore risponde 400 e restituisce false.
+// decodeBody legge il JSON della richiesta; in caso di errore risponde 400 (415 se il Content-Type non è JSON) e restituisce false.
+// Un form text/plain da un'altra pagina non può inviare application/json senza preflight: così non passa.
 func decodeBody(w http.ResponseWriter, req *http.Request, v any) bool {
+	if mt, _, _ := mime.ParseMediaType(req.Header.Get("Content-Type")); mt != "application/json" {
+		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		return false
+	}
 	if err := json.NewDecoder(req.Body).Decode(v); err != nil {
 		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
 		return false

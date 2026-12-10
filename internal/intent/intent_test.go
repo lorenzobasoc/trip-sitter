@@ -96,3 +96,20 @@ func hasFile(hunks []Hunk, file string) bool {
 	}
 	return false
 }
+
+// Un file non tracciato ha tutte le righe aggiunte: il testo porta il prefisso "+" su ogni riga.
+func TestWholeFileMarksEveryLineAsAdded(t *testing.T) {
+	h := wholeFile("notes.txt", []byte("a\n\n-b\n"))
+	if h.Text != "+a\n+\n+-b" || h.Start != 1 || h.End != 3 {
+		t.Fatalf("wholeFile = %q %d-%d, voluto \"+a\\n+\\n+-b\" 1-3", h.Text, h.Start, h.End)
+	}
+}
+
+// "\ No newline at end of file" non è una riga di codice: non entra nell'hunk.
+func TestParseDiffSkipsNoNewlineMarker(t *testing.T) {
+	out := "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a = 1\n\\ No newline at end of file\n+a = 2\n\\ No newline at end of file"
+	hs := parseDiff(out)
+	if len(hs) != 1 || hs[0].Text != "-a = 1\n+a = 2" {
+		t.Fatalf("parseDiff = %+v, voluto un hunk con \"-a = 1\\n+a = 2\"", hs)
+	}
+}

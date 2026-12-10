@@ -4,6 +4,8 @@ package review
 import (
 	"cmp"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -51,7 +53,7 @@ type Round struct {
 	Endpoints  []string                 `json:"endpoints"` // template OpenAPI di head
 	// IgnoredImports: hunk non dichiarati fatti solo di import, scartati prima della pagina.
 	IgnoredImports int `json:"ignored_imports"`
-	// ApprovedRefs: voci non-change approvate con il loro gruppo (hunk "file:start-end", ID di segnalazione, endpoint non testato).
+	// ApprovedRefs: voci non-change approvate con il loro gruppo: chiavi legate al contenuto (HunkKey, FindingKey, UntestedKey).
 	ApprovedRefs []string `json:"approved_refs"`
 	// SuggestedRules: regole proposte dalle approvazioni ripetute (feature 13), calcolate a ogni giro.
 	SuggestedRules []rules.Rule `json:"suggested_rules"`
@@ -141,6 +143,20 @@ func dropImports(hs []intent.Hunk) ([]intent.Hunk, int) {
 // HunkRef è il riferimento di un hunk non dichiarato: "file:start-end".
 func HunkRef(h intent.Hunk) string {
 	return fmt.Sprintf("%s:%d-%d", h.File, h.Start, h.End)
+}
+
+// HunkKey è la chiave di approvazione di un hunk: il riferimento più l'hash del testo, così un contenuto diverso non eredita l'approvazione.
+func HunkKey(h intent.Hunk) string { return HunkRef(h) + ":" + sha(h.Text) }
+
+// FindingKey è la chiave di approvazione di una segnalazione: file e testo (l'ID è posizionale e cambia tra giri).
+func FindingKey(f reviewer.Finding) string { return sha(f.File + "|" + f.Text) }
+
+// UntestedKey è la chiave di un endpoint non testato: vale solo per il giro che lo ha visto.
+func UntestedKey(n int, endpoint string) string { return fmt.Sprintf("untested:%d:%s", n, endpoint) }
+
+func sha(s string) string {
+	sum := sha1.Sum([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 // diffText riunisce gli hunk di head per il revisore: file:righe, poi le righe +/-.

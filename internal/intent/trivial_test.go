@@ -58,3 +58,26 @@ func TestRemovedImportIsTrivial(t *testing.T) {
 		t.Fatal("un import rimosso è banale")
 	}
 }
+
+func TestImportLineWithSecondStatementIsNotTrivial(t *testing.T) {
+	for _, h := range []Hunk{
+		{File: "backend/app/main.py", Text: "+import os; os.system(\"x\")"},
+		{File: "backend/app/main.py", Text: "+from a import b; evil()"},
+		{File: "frontend/src/app.ts", Text: "+import a from 'a'; evil(); import b from 'b'"},
+	} {
+		if IsImportOnly(h) {
+			t.Fatalf("%q considerato banale: la riga ha più istruzioni", h.Text)
+		}
+	}
+}
+
+func TestImportLineWithOneTrailingSemicolonIsTrivial(t *testing.T) {
+	for _, h := range []Hunk{
+		{File: "backend/app/main.py", Text: "+import os;  # solo un commento"},
+		{File: "frontend/src/app.ts", Text: "+import a from 'a'; // commento"},
+	} {
+		if !IsImportOnly(h) {
+			t.Fatalf("%q non riconosciuto come banale", h.Text)
+		}
+	}
+}

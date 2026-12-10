@@ -8,6 +8,7 @@ import (
 
 	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/model"
+	"trip-sitter/internal/review"
 	"trip-sitter/internal/workspace"
 )
 
@@ -33,7 +34,7 @@ func TestTestCardStates(t *testing.T) {
 	for _, c := range cases {
 		r, _ := testRound(t)
 		r.Commands = c.cmds
-		got := cardOf(t, cards(r, 1), 1)
+		got := cardOf(t, cards(r, nil, 1), 1)
 		if got.State != c.state || got.Big != c.big {
 			t.Fatalf("%s: stato %q big %q, attesi %q %q", c.name, got.State, got.Big, c.state, c.big)
 		}
@@ -56,7 +57,7 @@ func TestBackendCardNew5xxFails(t *testing.T) {
 		r.Area = workspace.Area{BE: true}
 		r.Head = []model.Response{{RequestID: "r001", Status: 200}}
 		r.Changes = []model.Change{{Key: "s1", Kind: "status", Base: c.base, Head: c.head, Relevance: "high", Approved: c.approved, Endpoint: "POST /checkout", RequestID: "r001"}}
-		got := cardOf(t, cards(r, 2), 2)
+		got := cardOf(t, cards(r, nil, 2), 2)
 		if (got.State == "fail") != c.wantFail {
 			t.Fatalf("%s: stato %q, fail atteso %v", c.name, got.State, c.wantFail)
 		}
@@ -67,7 +68,7 @@ func TestBackendCardHeadDownFails(t *testing.T) {
 	r, _ := testRound(t)
 	r.Area = workspace.Area{BE: true}
 	r.Head = []model.Response{{RequestID: "r001", Status: 0}}
-	if got := cardOf(t, cards(r, 2), 2); got.State != "fail" || got.Big != "after down" {
+	if got := cardOf(t, cards(r, nil, 2), 2); got.State != "fail" || got.Big != "after down" {
 		t.Fatalf("after non risponde: stato %q big %q, attesi fail \"after down\"", got.State, got.Big)
 	}
 }
@@ -76,7 +77,7 @@ func TestFrontendCardNoComponentsIsReview(t *testing.T) {
 	r, _ := testRound(t)
 	r.Area = workspace.Area{FE: true}
 	r.Components = nil
-	if got := cardOf(t, cards(r, 3), 3); got.State != "review" || got.Big != "to review" {
+	if got := cardOf(t, cards(r, nil, 3), 3); got.State != "review" || got.Big != "to review" {
 		t.Fatalf("FE senza componenti: stato %q big %q, attesi review \"to review\"", got.State, got.Big)
 	}
 }
@@ -114,9 +115,9 @@ func TestBackendCardCountsOpenChanges(t *testing.T) {
 	r, _ := testRound(t)
 	r.Area = workspace.Area{BE: true}
 	r.Head = []model.Response{{RequestID: "r001", Status: 200}}
-	// testRound: la change alta non dichiarata va al gruppo Y, la riga non dichiarata al gruppo X: due gruppi aperti.
-	got := cardOf(t, cards(r, 2), 2)
-	if got.State != "review" || got.Big != "2 changes" {
+	// testRound: l'hunk dell'intento va al gruppo A, la riga non dichiarata al gruppo X, la change alta al gruppo Y: tre gruppi aperti.
+	got := cardOf(t, cards(r, nil, 2), 2)
+	if got.State != "review" || got.Big != "3 changes" {
 		t.Fatalf("stato %q big %q, attesi review \"2 changes\"", got.State, got.Big)
 	}
 }
@@ -128,7 +129,8 @@ func TestBackendCardOkWhenAllApproved(t *testing.T) {
 	r.Changes[0].Approved = true
 	r.Undeclared = nil
 	r.Findings = nil
-	if got := cardOf(t, cards(r, 2), 2); got.State != "ok" || got.Big != "approved" {
+	r.ApprovedRefs = []string{review.HunkKey(r.ByIntent["sconto-15"][0])}
+	if got := cardOf(t, cards(r, nil, 2), 2); got.State != "ok" || got.Big != "approved" {
 		t.Fatalf("stato %q big %q, attesi ok \"approved\"", got.State, got.Big)
 	}
 }
@@ -136,11 +138,11 @@ func TestBackendCardOkWhenAllApproved(t *testing.T) {
 func TestRecapCardState(t *testing.T) {
 	r, _ := testRound(t)
 	r.Area = workspace.Area{}
-	if got := cardOf(t, cards(r, 4), 4); got.State != "wait" || got.Big != "decide" {
+	if got := cardOf(t, cards(r, nil, 4), 4); got.State != "wait" || got.Big != "decide" {
 		t.Fatalf("con test mancanti: stato %q big %q, attesi wait \"decide\"", got.State, got.Big)
 	}
 	r.Commands = []evidence.Command{{Command: "pytest", Stdout: "5 passed in 1s"}}
-	if got := cardOf(t, cards(r, 4), 4); got.State != "ok" || got.Big != "approve" {
+	if got := cardOf(t, cards(r, nil, 4), 4); got.State != "ok" || got.Big != "approve" {
 		t.Fatalf("niente da vedere: stato %q big %q, attesi ok \"approve\"", got.State, got.Big)
 	}
 }

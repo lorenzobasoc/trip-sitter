@@ -14,3 +14,12 @@ func TestCodeLinesNumbersPlusLines(t *testing.T) {
 		t.Fatalf("codeLines = %+v, voluto %+v", got, want)
 	}
 }
+
+// Un file non tracciato con una riga vuota e una che inizia con "-": ogni riga è aggiunta e numerata.
+func TestCodeLinesUntrackedFile(t *testing.T) {
+	got := codeLines(intent.Hunk{File: "notes.txt", Start: 1, End: 3, Text: "+a\n+\n+-b"})
+	want := []codeLine{{N: 1, Mark: "+", Text: "a"}, {N: 2, Mark: "+", Text: ""}, {N: 3, Mark: "+", Text: "-b"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("codeLines = %+v, voluto %+v", got, want)
+	}
+}

@@ -19,8 +19,8 @@
   <div class="change-body">
     <div class="code-panel">
       {{range .Hunks}}<div class="hunk" data-file="{{.File}}">
-        <p class="hunk-tag">{{.File}} · {{.Start}}-{{.End}}</p>
-        {{range .Lines}}<div class="code-line" data-mark="{{.Mark}}"{{if .N}} data-n="{{.N}}"{{end}}>
+        <p class="hunk-tag">{{.File}} · {{.Start}}-{{.End}}{{if .Approved}} · APPROVED{{end}}</p>
+        {{range .Lines}}<div class="code-line" data-mark="{{.Mark}}"{{if .N}} data-n="{{.N}}"{{end}}{{if .Commented}} data-commented{{end}}>
           {{if .N}}<button type="button" class="ln" data-action="select-line" data-n="{{.N}}">{{.N}}</button>{{else}}<span class="ln"></span>{{end}}
           <span class="mark" aria-hidden="true">{{.Mark}}</span><code class="code-text">{{.Text}}</code>
         </div>{{range .Notes}}{{template "note" .}}{{end}}{{end}}
@@ -44,12 +44,12 @@
         {{range .Notes}}{{template "note" .}}{{end}}
       </article>{{end}}
       {{range .Problems}}<article class="problem" data-approved="{{.Approved}}">
-        <p class="problem-title">{{.Title}}</p>
+        <p class="problem-title">{{.Title}}{{if .Approved}} · APPROVED{{end}}</p>
         <p class="problem-text">{{.Text}}</p>
         <p class="problem-where"><code>{{.Where}}</code></p>
         {{range .Notes}}{{template "note" .}}{{end}}
       </article>{{end}}
-      {{range .Untested}}<p class="untested"><code>{{.}}</code> · untested endpoint</p>{{end}}
+      {{range .Untested}}<p class="untested"><code>{{.Endpoint}}</code> · untested endpoint{{if .Approved}} · APPROVED{{end}}</p>{{end}}
       <p class="state-line">{{.State}}</p>
     </section>
   </div>

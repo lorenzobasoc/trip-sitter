@@ -601,6 +601,7 @@ func TestChangePageShowsLineNumbersAndComment(t *testing.T) {
 func TestChangePageOpensFirstOpen(t *testing.T) {
 	r, stateDir := linesRound(t)
 	r.Changes[0].Approved = true
+	r.ApprovedRefs = []string{review.HunkKey(r.ByIntent["sconto-15"][0])}
 	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/backend", "").Body.String()
 	if !strings.Contains(body, "Change 2 of 2 · Tasse") {
 		t.Fatalf("senza ?change non si apre la prima modifica con voci aperte")
@@ -618,7 +619,7 @@ func TestApproveGroupApprovesAllItsKeys(t *testing.T) {
 	r, stateDir := linesRound(t)
 	r.Changes = append(r.Changes, model.Change{Key: "k3", Endpoint: "GET /trips", Kind: "added", Path: "/x", Head: "1", Relevance: "low", Intents: []string{"sconto-15"}})
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
 	}
 	if !r.Changes[0].Approved || !r.Changes[2].Approved || r.Changes[1].Approved {
@@ -637,7 +638,7 @@ func TestApproveGroupWithOpenCommentKeepsThatKeyOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST = %d", rec.Code)
 	}
 	if r.Changes[0].Approved || !r.Changes[2].Approved {
@@ -660,7 +661,7 @@ func TestSkipApprovesNothing(t *testing.T) {
 
 func TestApproveGroupUnknown(t *testing.T) {
 	r, stateDir := linesRound(t)
-	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"group":"Z"}`); rec.Code != http.StatusNotFound {
+	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"group":"Z","round":1}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("POST = %d, voluto 404", rec.Code)
 	}
 }
@@ -670,20 +671,155 @@ func TestApproveGroupClearsUndeclaredHunk(t *testing.T) {
 	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, Undeclared: []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12, Text: "+created = 1\n+x = 2"}}}
 	stateDir := t.TempDir()
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if cardOf(t, cards(r, 2), 2).State != "review" {
+	if cardOf(t, cards(r, nil, 2), 2).State != "review" {
 		t.Fatalf("prima dell'approvazione la card BACKEND deve essere da rivedere")
 	}
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"X"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"X","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
 	}
 	refs, err := review.ApprovedRefs(stateDir)
-	if err != nil || !slices.Equal(refs, []string{"backend/main.py:10-12"}) {
+	if err != nil || !slices.Equal(refs, []string{review.HunkKey(r.Undeclared[0])}) {
 		t.Fatalf("approved-refs = %v, %v", refs, err)
 	}
-	if cardOf(t, cards(r, 2), 2).State != "ok" {
+	if cardOf(t, cards(r, nil, 2), 2).State != "ok" {
 		t.Fatalf("dopo l'approvazione la card BACKEND deve essere ok")
 	}
 	if len(review.Blocking(r).Undeclared) != 0 {
 		t.Fatalf("l'hunk approvato non deve più bloccare il verdetto")
+	}
+}
+
+// Un'approvazione vale solo per il contenuto approvato: stesso ID e stesse righe, testo diverso, torna aperta.
+func TestApprovalDoesNotCarryToChangedContent(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true},
+		Undeclared: []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12, Text: "+created = 1"}},
+		Findings:   []reviewer.Finding{{ID: "f001", File: "backend/main.py", Line: 11, Text: "old", Status: "unverified"}},
+		Untested:   []string{"GET /x"},
+	}
+	stateDir := t.TempDir()
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	for _, g := range []string{"X", "Y"} {
+		if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"`+g+`","round":1}`); rec.Code != http.StatusNoContent {
+			t.Fatalf("approve %s = %d: %s", g, rec.Code, rec.Body.String())
+		}
+	}
+	refs, err := review.ApprovedRefs(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := &review.Round{N: 2, Area: workspace.Area{BE: true},
+		Undeclared:   []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12, Text: "+created = 2"}},
+		Findings:     []reviewer.Finding{{ID: "f001", File: "backend/main.py", Line: 11, Text: "new", Status: "confirmed", ConfirmedBy: []string{"k"}}},
+		Untested:     []string{"GET /x"},
+		ApprovedRefs: refs,
+	}
+	for _, g := range pageGroups(next, nil) {
+		for _, e := range g.Entries {
+			if e.State == "approved" {
+				t.Fatalf("voce %s del gruppo %s approvata con contenuto nuovo", e.Key, g.Letter)
+			}
+		}
+	}
+	if len(review.Blocking(next).Undeclared) != 1 {
+		t.Fatalf("l'hunk con testo nuovo deve bloccare il verdetto")
+	}
+}
+
+// Un intento con un hunk e nessuna differenza è una modifica da rivedere: resta aperto fino all'approvazione.
+func TestIntentHunkWithoutDifferenceStaysOpen(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, Intents: []intent.Intent{{ID: "sconto-15", Title: "Sconto 15%"}},
+		ByIntent: map[string][]intent.Hunk{"sconto-15": {{File: "backend/pricing.py", Start: 3, End: 4, Text: "+RATE = 0.15"}}}}
+	stateDir := t.TempDir()
+	if got := cardOf(t, cards(r, nil, 2), 2); got.State != "review" {
+		t.Fatalf("prima dell'approvazione la card BACKEND è %q, voluto review", got.State)
+	}
+	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"group":"A","round":1}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := cardOf(t, cards(r, nil, 2), 2); got.State != "ok" {
+		t.Fatalf("dopo l'approvazione la card BACKEND è %q, voluto ok", got.State)
+	}
+}
+
+// Un commento di riga su un hunk non dichiarato tiene quell'hunk aperto anche se il gruppo viene approvato.
+func TestGroupApprovalKeepsHunkWithLinesComment(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true},
+		Undeclared: []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12, Text: "+created = 1\n+x = 2\n+y = 3"}}}
+	stateDir := t.TempDir()
+	if _, err := feedback.Add(stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "lines", Ref: "backend/main.py:10-11"}, Text: "check"}); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"X","round":1}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	if refs, _ := review.ApprovedRefs(stateDir); len(refs) != 0 {
+		t.Fatalf("l'hunk con commento aperto è stato approvato: %v", refs)
+	}
+	open, _ := feedback.Open(stateDir)
+	if !groupOpen(groupAt(pageGroups(r, open), "X")) {
+		t.Fatalf("il gruppo X deve restare aperto")
+	}
+}
+
+// Una segnalazione confermata con un commento aperto resta aperta, anche se la change che la prova è approvata.
+func TestConfirmedFindingWithOpenCommentStaysOpen(t *testing.T) {
+	r, stateDir := linesRound(t)
+	r.Changes[0].Approved = true
+	r.Findings = []reviewer.Finding{{ID: "f001", File: "backend/trips.py", Line: 36, Text: "x", Status: "confirmed", ConfirmedBy: []string{"k1"}}}
+	stateOfFinding := func(open []feedback.Comment) string {
+		for _, e := range groupAt(pageGroups(r, open), "A").Entries {
+			if e.Kind == "finding" {
+				return e.State
+			}
+		}
+		t.Fatalf("la segnalazione non è nel gruppo A")
+		return ""
+	}
+	if got := stateOfFinding(nil); got != "approved" {
+		t.Fatalf("senza commenti la segnalazione è %q, voluto approved", got)
+	}
+	open, err := feedback.Add(stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "finding", Ref: "f001"}, Text: "not yet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stateOfFinding([]feedback.Comment{open}); got != "open" {
+		t.Fatalf("con commento aperto la segnalazione è %q, voluto open", got)
+	}
+}
+
+// Il body di /api/approve deve essere JSON: un form text/plain da un'altra pagina non approva nulla.
+func TestApproveRejectsNonJSONBody(t *testing.T) {
+	r, stateDir := linesRound(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/approve", strings.NewReader(`{"group":"A","round":1}`))
+	req.Header.Set("Content-Type", "text/plain")
+	rec := httptest.NewRecorder()
+	Handler(stateDir, r, nil, make(chan string, 1)).ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("POST text/plain = %d, voluto 415", rec.Code)
+	}
+	if apps, _ := review.Approvals(stateDir); len(apps) != 0 {
+		t.Fatalf("una richiesta text/plain ha approvato %+v", apps)
+	}
+}
+
+// L'approvazione di gruppo è riferita al round mostrato: un round diverso è un conflitto.
+func TestGroupApprovalRejectsOtherRound(t *testing.T) {
+	r, stateDir := linesRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","round":7}`); rec.Code != http.StatusConflict {
+		t.Fatalf("POST = %d, voluto 409", rec.Code)
+	}
+	if apps, _ := review.Approvals(stateDir); len(apps) != 0 {
+		t.Fatalf("un round diverso ha approvato %+v", apps)
+	}
+}
+
+// Senza differenze né hunk non dichiarati, la riga degli import ignorati resta nella pagina.
+func TestIgnoredImportsShownWithEmptyUndeclared(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, IgnoredImports: 2}
+	gs := pageGroups(r, nil)
+	if len(gs) != 1 || gs[0].Letter != "X" || !strings.Contains(groupInfo(gs[0], r.IgnoredImports), "2 import hunks ignored") {
+		t.Fatalf("gruppi = %+v, voluto il solo gruppo X con \"2 import hunks ignored\"", gs)
 	}
 }

@@ -79,12 +79,15 @@ document.addEventListener("click", async (e) => {
       const form = btn.closest("form");
       form.elements.text.value = "";
       form.hidden = true;
+      for (const row of form.closest(".hunk")?.querySelectorAll("[data-selected]") ?? []) {
+        row.removeAttribute("data-selected");
+      }
       break;
     }
     case "approve-group": {
       btn.disabled = true;
       btn.setAttribute("aria-busy", "true");
-      const ok = await post("/api/approve", { group: btn.dataset.group });
+      const ok = await post("/api/approve", { group: btn.dataset.group, round: Number(btn.dataset.round) });
       if (ok) {
         location.assign(btn.dataset.next);
         return;

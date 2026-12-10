@@ -21,7 +21,7 @@ func groupsOf(r *review.Round) []group {
 	for _, f := range r.Findings {
 		fs = append(fs, findingView{Finding: f})
 	}
-	return buildGroups(r, cs, fs, review.Blocking(r))
+	return buildGroups(r, cs, fs, review.Blocking(r), nil)
 }
 
 func groupAt(gs []group, letter string) group {
@@ -72,7 +72,7 @@ func TestGroupsUndeclaredChange(t *testing.T) {
 func TestGroupsNotLinked(t *testing.T) {
 	r := &review.Round{Changes: []model.Change{{Key: "k1", Relevance: "low"}}}
 	y := groupAt(groupsOf(r), "Y")
-	if y.Title != "Not linked to an intent" || !slices.Equal(keysOf(y.Entries), []string{"Y1"}) {
+	if y.Title != "Not linked to a change" || !slices.Equal(keysOf(y.Entries), []string{"Y1"}) {
 		t.Fatalf("gruppo Y = %+v", y)
 	}
 }
@@ -99,7 +99,7 @@ func TestGroupsFindingByLine(t *testing.T) {
 	}
 	gs := groupsOf(r)
 	a := groupAt(gs, "A")
-	if !slices.Equal(keysOf(a.Entries), []string{"A1", "A2"}) || a.Entries[1].Ref != "f1" || a.Entries[1].State != "open" {
+	if !slices.Equal(keysOf(a.Entries), []string{"A1", "A2", "A3"}) || a.Entries[1].Ref != "f1" || a.Entries[1].State != "open" {
 		t.Fatalf("gruppo A = %+v", a.Entries)
 	}
 	if y := groupAt(gs, "Y"); !slices.Equal(keysOf(y.Entries), []string{"Y1"}) || y.Entries[0].State != "unverified" {
@@ -118,7 +118,7 @@ func TestGroupsFindingSameFile(t *testing.T) {
 		Findings: []reviewer.Finding{{ID: "f1", File: "backend/pricing.py", Line: 13, Status: "unverified"}},
 	}
 	gs := groupsOf(r)
-	if b := groupAt(gs, "B"); !slices.Equal(keysOf(b.Entries), []string{"B1"}) || b.Entries[0].Ref != "f1" {
+	if b := groupAt(gs, "B"); !slices.Equal(keysOf(b.Entries), []string{"B1", "B2"}) || b.Entries[0].Ref != "f1" {
 		t.Fatalf("gruppo B = %+v, atteso f1", b.Entries)
 	}
 	if y := groupAt(gs, "Y"); len(y.Entries) != 0 {

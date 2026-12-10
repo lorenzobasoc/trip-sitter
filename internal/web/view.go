@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"trip-sitter/internal/diff"
+	"trip-sitter/internal/feedback"
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
@@ -21,12 +22,13 @@ type entry struct {
 	State    string // "open" | "approved" | "unverified"
 	Blocking bool
 	Ref      string   // target del commento: Key della change | ID della finding | "file:start-end"
+	Approval string   // chiave in ApprovedRefs (hunk, segnalazione, endpoint non testato); "" per le change
 	Also     []string // lettere degli altri intenti (solo change)
 	Via      string   // solo finding: Key della voce change che la conferma, se è in pagina
 	Change   *changeView
 	Finding  *findingView
-	Hunk     *intent.Hunk
-	Endpoint string // solo untested
+	Hunk     *intent.Hunk // hunk dell'intento (Kind "hunk") o non dichiarato (Kind "undeclared")
+	Endpoint string       // solo untested
 }
 
 // group è un intento (o X / Y) con le sue voci.
@@ -114,7 +116,8 @@ func placeRule(gs []group, changes []model.Change, rule rules.Rule) bool {
 }
 
 // buildGroups mette ogni voce nel gruppo dell'intento che la rivendica; gli intenti restano anche se vuoti.
-func buildGroups(r *review.Round, changes []changeView, findings []findingView, b review.Blockers) []group {
+// open sono i commenti aperti: una segnalazione commentata resta aperta.
+func buildGroups(r *review.Round, changes []changeView, findings []findingView, b review.Blockers, open []feedback.Comment) []group {
 	n := len(r.Intents)
 	gs := make([]group, n+2) // gli intenti, poi X e Y
 	pos := map[string]int{}  // ID intento → indice in gs
@@ -124,8 +127,8 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 		gs[i] = group{Letter: intentLetter(i), Title: in.Title, Note: in.Rationale, Intent: in, Hunks: r.ByIntent[in.ID]}
 	}
 	x, y := n, n+1
-	gs[x] = group{Letter: "X", Title: "Undeclared changes", Note: "Changed lines no intent claims, and the differences they cause."}
-	gs[y] = group{Letter: "Y", Title: "Not linked to an intent", Note: "These requests ran no changed line."}
+	gs[x] = group{Letter: "X", Title: "Undeclared changes", Note: "Changed lines no change declares, and the differences they cause."}
+	gs[y] = group{Letter: "Y", Title: "Not linked to a change", Note: "These requests ran no changed line."}
 
 	for i := range changes {
 		c := &changes[i]
@@ -149,15 +152,17 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 	}
 	for i := range r.Undeclared {
 		h := &r.Undeclared[i]
-		ref := review.HunkRef(*h)
+		key := review.HunkKey(*h)
 		st, blocking := "open", true
-		if slices.Contains(r.ApprovedRefs, ref) {
+		if slices.Contains(r.ApprovedRefs, key) {
 			st, blocking = "approved", false
 		}
-		gs[x].Entries = append(gs[x].Entries, entry{Kind: "undeclared", State: st, Blocking: blocking, Ref: ref, Hunk: h})
+		gs[x].Entries = append(gs[x].Entries, entry{Kind: "undeclared", State: st, Blocking: blocking, Ref: review.HunkRef(*h), Approval: key, Hunk: h})
 	}
 	for i := range findings {
 		f := &findings[i]
+		key := review.FindingKey(f.Finding)
+		held := commented(entry{Kind: "finding", Ref: f.ID}, open)
 		g := slices.IndexFunc(gs[:n], func(gr group) bool { return covers(gr.Hunks, f.File, f.Line) })
 		if g < 0 && covers(b.Undeclared, f.File, f.Line) {
 			g = x
@@ -174,20 +179,34 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 		}
 		st := "open"
 		switch {
-		case slices.Contains(r.ApprovedRefs, f.ID), f.Status == "confirmed" && !slices.Contains(b.Findings, f.ID):
+		case held: // un commento aperto la tiene aperta, anche se la change che la prova è approvata
+		case slices.Contains(r.ApprovedRefs, key), f.Status == "confirmed" && !slices.Contains(b.Findings, f.ID) && provedByApproved(changes, f.ConfirmedBy):
 			st = "approved"
 		case f.Status == "unverified":
 			st = "unverified"
 		}
-		blocking := slices.Contains(b.Findings, f.ID)
-		gs[g].Entries = append(gs[g].Entries, entry{Kind: "finding", State: st, Blocking: blocking, Ref: f.ID, Finding: f})
+		blocking := slices.Contains(b.Findings, f.ID) || held
+		gs[g].Entries = append(gs[g].Entries, entry{Kind: "finding", State: st, Blocking: blocking, Ref: f.ID, Approval: key, Finding: f})
 	}
 	for _, u := range r.Untested {
+		key := review.UntestedKey(r.N, u)
 		st, blocking := "open", true
-		if slices.Contains(r.ApprovedRefs, u) {
+		if slices.Contains(r.ApprovedRefs, key) {
 			st, blocking = "approved", false
 		}
-		gs[y].Entries = append(gs[y].Entries, entry{Kind: "untested", State: st, Blocking: blocking, Ref: u, Endpoint: u})
+		gs[y].Entries = append(gs[y].Entries, entry{Kind: "untested", State: st, Blocking: blocking, Ref: u, Approval: key, Endpoint: u})
+	}
+	// Gli hunk dell'intento sono voci da approvare: un gruppo con solo hunk e nessuna differenza resta aperto.
+	for i := range r.Intents {
+		for j := range gs[i].Hunks {
+			h := &gs[i].Hunks[j]
+			key := review.HunkKey(*h)
+			st := "open"
+			if slices.Contains(r.ApprovedRefs, key) {
+				st = "approved"
+			}
+			gs[i].Entries = append(gs[i].Entries, entry{Kind: "hunk", State: st, Ref: review.HunkRef(*h), Approval: key, Hunk: h})
+		}
 	}
 
 	for i := range gs {
@@ -217,8 +236,37 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 			}
 		}
 	}
-	// X e Y compaiono solo se hanno voci.
-	return slices.DeleteFunc(gs, func(g group) bool { return g.Intent == nil && len(g.Entries) == 0 })
+	// X e Y compaiono solo se hanno voci; X resta anche vuoto se ci sono import ignorati da dichiarare.
+	return slices.DeleteFunc(gs, func(g group) bool {
+		return g.Intent == nil && len(g.Entries) == 0 && (g.Letter != "X" || r.IgnoredImports == 0)
+	})
+}
+
+// provedByApproved dice se una change che prova la segnalazione è approvata: solo allora la segnalazione confermata si chiude.
+func provedByApproved(changes []changeView, confirmedBy []string) bool {
+	return slices.ContainsFunc(changes, func(c changeView) bool { return c.Approved && slices.Contains(confirmedBy, c.Key) })
+}
+
+// commented dice se una voce ha un commento aperto: il suo, o un commento di riga dentro il suo hunk.
+func commented(e entry, open []feedback.Comment) bool {
+	for _, c := range open {
+		if c.Target.Kind == "lines" {
+			if e.Hunk != nil && linesIn(c.Target.Ref, *e.Hunk) {
+				return true
+			}
+			continue
+		}
+		if c.Target.Kind == e.Kind && c.Target.Ref == e.Ref {
+			return true
+		}
+	}
+	return false
+}
+
+// linesIn dice se il riferimento di righe "file:start-end" sta dentro l'hunk.
+func linesIn(ref string, h intent.Hunk) bool {
+	file, start, end, ok := parseLinesRef(ref)
+	return ok && file == h.File && start >= h.Start && end <= h.End
 }
 
 // blockingEntries elenca le voci bloccanti: change alte, segnalazioni, hunk non dichiarati, change medie, endpoint non testati.
@@ -301,6 +349,6 @@ func findingViews(r *review.Round) []findingView {
 }
 
 // pageGroups sono i gruppi della pagina (intenti, X, Y) con le loro voci.
-func pageGroups(r *review.Round) []group {
-	return buildGroups(r, changeViews(r), findingViews(r), review.Blocking(r))
+func pageGroups(r *review.Round, open []feedback.Comment) []group {
+	return buildGroups(r, changeViews(r), findingViews(r), review.Blocking(r), open)
 }
