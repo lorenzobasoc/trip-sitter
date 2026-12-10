@@ -272,6 +272,9 @@ func groupComponents(gs []group, i int, cs []compView) []compView {
 	return out
 }
 
+// altHint è la riga di comando delle pagine frontend: come si commenta un elemento dell'anteprima.
+const altHint = "Alt+click an element in the preview to comment on it"
+
 // sideHref è la pagina di un lato con la modifica i (0-based).
 func sideHref(side string, i int) string { return fmt.Sprintf("/%s?change=%d", side, i+1) }
 
@@ -316,9 +319,9 @@ func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	jobs := visualJobs(s.r, fs, s.pv)
-	prompt := ""
+	prompt := altHint
 	if !cp.Empty {
-		prompt = fmt.Sprintf("%s written · %s still to review", counted(len(open), "comment"), counted(openGroups(gs), "change"))
+		prompt = fmt.Sprintf("%s written · %s still to review · %s", counted(len(open), "comment"), counted(openGroups(gs), "change"), altHint)
 	}
 	s.mu.Unlock()
 	head := Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend", Active: true}, {Label: "Components", Href: "/frontend/components"}}}
@@ -386,7 +389,7 @@ func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
 		head.Title = "You have " + counted(n, "frontend change") + " to review"
 		head.Primary = Action{Label: "REVIEW THE FIRST ▶", Href: "/frontend"}
 	}
-	s.page(w, "Frontend", 3, head, pageBody{Components: cp, Visual: jobs})
+	s.page(w, "Frontend", 3, head, pageBody{Components: cp, Visual: jobs, Prompt: altHint})
 }
 
 // postVisual registra il confronto di un componente e scenario (POST /api/visual).
@@ -411,7 +414,7 @@ func (s *server) postVisual(w http.ResponseWriter, req *http.Request) {
 	}
 	// Solo gli scenari delle fixture contano: un nome inventato non può far passare un componente per confrontato.
 	scenarios, err := preview.LoadFixtures(s.stateDir, body.Component)
-	if _, ok := scenarios[body.Scenario]; err != nil || !ok {
+	if _, ok := scenarios[body.Scenario]; err != nil || !ok || !hasFixtures(s.stateDir, body.Component) {
 		http.Error(w, "unknown scenario", http.StatusBadRequest)
 		return
 	}

@@ -288,3 +288,40 @@ func TestSideGroupsKeepsIgnoredImportsOnBackend(t *testing.T) {
 		t.Errorf("frontend: %d gruppi, voluto 0", len(got))
 	}
 }
+
+// Senza fixture il componente non ha scenari: LoadFixtures darebbe "default", ma un risultato non si può registrare.
+func TestVisualRejectsComponentWithoutFixtures(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/visual", `{"component":"Cart","scenario":"default","same":true}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("componente senza fixture = %d, voluto 400", rec.Code)
+	}
+}
+
+// Le pagine del confronto non dicono base né head: BEFORE e AFTER THE AGENT, nell'embed e nella pagina intera.
+func TestFEPagesUseBeforeAfterWording(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	for _, p := range []string{"/fe/Cart?scenario=pieno", "/fe/Cart?embed=1&scenario=pieno"} {
+		body := do(t, h, http.MethodGet, p, "").Body.String()
+		if !strings.Contains(body, "BEFORE") || !strings.Contains(body, "AFTER THE AGENT") {
+			t.Errorf("%s: mancano le etichette BEFORE / AFTER THE AGENT", p)
+		}
+		if strings.Contains(body, "Base") || strings.Contains(body, "Head") {
+			t.Errorf("%s: testo base/head ancora visibile", p)
+		}
+	}
+}
+
+// Le pagine frontend dicono come si commenta un elemento dell'anteprima.
+func TestAltHintOnFrontendPages(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	writeFixture(t, stateDir, "Cart", "pieno")
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	escaped := strings.ReplaceAll(altHint, "+", "&#43;") // html/template scrive il + così
+	for _, p := range []string{"/frontend?change=1", "/frontend/components"} {
+		if body := do(t, h, http.MethodGet, p, "").Body.String(); !strings.Contains(body, escaped) {
+			t.Errorf("%s: manca il suggerimento Alt+click", p)
+		}
+	}
+}

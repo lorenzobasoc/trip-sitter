@@ -1367,7 +1367,7 @@ body.app {
 }
 
 /* Frontend: componenti toccati, confronto prima/dopo dentro la modifica. */
-.touched { display: flex; flex-direction: column; gap: 20px; }
+.touched { display: flex; flex-direction: column; gap: 20px; padding: 28px 0 8px; }
 .touched-head { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
 .touched-head .section-title { margin-right: auto; }
 .comp-cards { display: flex; gap: 16px; flex-wrap: wrap; }
@@ -1390,10 +1390,12 @@ body.app {
 .comp-card[data-state="new"] { --m: var(--new); }
 .comp-card[data-state="same"] { --m: var(--ok); }
 .comp-card[data-state="pending"] { --m: var(--review); }
-.comp-card[data-state="changed"] { border-width: 3px; border-color: var(--changed); background: #2e2208; box-shadow: 0 0 28px #ffb52e66; }
 .comp-card:hover { background: var(--panel-active); }
-.comp-card[aria-current="true"] { border-color: var(--accent); box-shadow: 0 0 28px #6fd3ff55; }
-.comp-card[data-state="changed"][aria-current="true"] { border-color: var(--changed); }
+.comp-card[aria-current="true"] {
+  border: 3px solid var(--m);
+  background: color-mix(in srgb, var(--m) 18%, var(--bg));
+  box-shadow: 0 0 28px color-mix(in srgb, var(--m) 40%, transparent);
+}
 .comp-file {
   position: absolute;
   top: -10px;
@@ -1407,12 +1409,13 @@ body.app {
 .comp-label { font-weight: 700; color: var(--m); }
 .comp-why { color: var(--text); }
 .comp-count { color: var(--muted); }
-.comp-card:not(:hover) { transition: none; }
 
-.compare-block { display: flex; flex-direction: column; gap: 18px; }
+.compare-block { display: flex; flex-direction: column; gap: 18px; padding: 20px 0 28px; }
 .compare-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-.compare-title { margin: 0; font-family: var(--pixel); font-size: 14px; font-weight: 400; color: var(--changed); }
+.compare-title { margin: 0; display: flex; align-items: baseline; gap: 10px; font-family: var(--pixel); font-size: 14px; font-weight: 400; color: var(--changed); }
 .compare-block[data-state="same"] .compare-title, .compare-block[data-state="new"] .compare-title { color: var(--text); }
+.compare-title .caret { color: var(--accent); }
+.compare-block[data-state="changed"] .caret, .compare[data-state="changed"] .caret { color: var(--changed); }
 .compare-sub { color: var(--muted); font-size: 12px; }
 .scenarios { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
 .scenario-tab {
@@ -1423,7 +1426,7 @@ body.app {
   font-size: 12px;
 }
 .scenario-tab:hover { color: var(--text); }
-.scenario-tab[aria-current="true"] { border: 2px solid var(--accent); color: var(--title); background: var(--panel-active); }
+.scenario-tab[aria-current="true"] { border: 1px solid var(--muted); color: var(--text); background: var(--panel-active); }
 .compare-frame {
   width: 100%;
   height: 560px;
@@ -1432,20 +1435,22 @@ body.app {
 }
 .compare-note { margin: 0; padding: 16px; border: 1px dashed var(--line); color: var(--muted); font-size: 12px; line-height: 1.5; }
 .compare { display: flex; flex-direction: column; gap: 10px; margin: 0 0 4px; }
-.compare-title { display: flex; align-items: baseline; gap: 10px; }
+.change-frame .compare { margin: 16px 0; }
 .compare-title .compare-sub { font-family: var(--mono); }
 
 .comp-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.change-frame .comp-row { margin-top: 16px; }
 .comp-row-label { color: var(--muted); font-size: 12px; letter-spacing: .04em; }
 .comp-chip {
-  padding: 6px 10px;
+  padding: 8px 14px;
   border: 1px solid var(--line);
-  color: var(--muted);
+  color: var(--c, var(--muted));
   text-decoration: none;
   font-size: 12px;
 }
-.comp-chip[data-state="changed"] { color: var(--changed); }
-.comp-chip[data-state="new"] { color: var(--new); }
-.comp-chip[data-state="same"] { color: var(--ok); }
+.comp-chip[data-state="changed"] { --c: var(--changed); }
+.comp-chip[data-state="new"] { --c: var(--new); }
+.comp-chip[data-state="same"] { --c: var(--ok); }
+.comp-chip[data-state="pending"] { --c: var(--review); }
 .comp-chip:hover { color: var(--text); }
-.comp-chip[aria-current="true"] { background: var(--changed); border-color: var(--changed); color: var(--bg); font-weight: 700; }
+.comp-chip[aria-current="true"] { background: var(--c); border-color: var(--c); color: var(--bg); font-weight: 700; }

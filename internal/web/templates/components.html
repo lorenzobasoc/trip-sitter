@@ -22,7 +22,7 @@
   <div class="compare-head">
     <h2 class="compare-title"><span class="caret">&gt;</span> {{.Name}}</h2>
     <span class="compare-sub">before and after · same scenario</span>
-    {{with $.Tabs}}<nav class="scenarios" aria-label="Scenario">{{range .}}<a class="scenario-tab" href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</nav>{{end}}
+    {{with $.Tabs}}<nav class="scenarios" aria-label="Scenario"><span class="comp-row-label">scenario</span>{{range .}}<a class="scenario-tab" href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</nav>{{end}}
   </div>
   {{with .Embed}}<iframe class="compare-frame" src="{{.}}" title="{{$.Selected.Name}} before and after"></iframe>{{else}}<p class="compare-note">{{.Note}}</p>{{end}}
 </section>{{end}}{{end}}

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>trip-sitter · {{.Component}} · round {{.Round}}</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/app.css">
 </head>
 <body class="fe-page{{if .Embed}} embed{{end}}{{if not .Base}} single{{end}}" data-component="{{.Component}}" data-scenario="{{.Scenario}}" data-intent="{{.Intent}}">
 {{if not .Embed}}<header class="top">
@@ -21,17 +22,17 @@
 <div id="error" role="alert" hidden></div>
 
 <main class="fe-body">
-  {{with .Base}}<h2 id="base-label" class="sc fe-label">Base</h2>
-  <iframe id="base" src="{{.}}" title="Base"></iframe>{{end}}
-  <h2 id="head-label" class="sc fe-label">{{if .Base}}Head (after the agent){{else}}New in this change · only after{{end}}</h2>
-  <iframe id="head" src="{{.Head}}" title="Head (after the agent)"></iframe>
+  {{with .Base}}<h2 id="base-label" class="sc fe-label">BEFORE</h2>
+  <iframe id="base" src="{{.}}" title="Before"></iframe>{{end}}
+  <h2 id="head-label" class="sc fe-label">{{if .Base}}AFTER THE AGENT{{else}}AFTER THE AGENT · NEW IN THIS CHANGE{{end}}</h2>
+  <iframe id="head" src="{{.Head}}" title="After the agent"></iframe>
   <ol id="rail">{{range .Notes}}<li><button type="button" data-action="select-note" data-n="{{.N}}">{{.N}}</button></li>{{end}}</ol>
   <aside class="margin fe-margin">
     <form id="composer" class="fe-composer" hidden>
       <h3 id="composer-title" class="sc"></h3>
       <textarea name="text" required placeholder="What should change?"></textarea>
-      <details><summary class="sc">Base HTML</summary><pre id="composer-base"></pre></details>
-      <details><summary class="sc">Head HTML</summary><pre id="composer-head"></pre></details>
+      <details><summary class="sc">Before HTML</summary><pre id="composer-base"></pre></details>
+      <details><summary class="sc">After HTML</summary><pre id="composer-head"></pre></details>
       <div class="fe-acts">
         <button type="submit" class="btn primary">Save comment</button>
         <button type="button" class="btn" data-action="cancel">Cancel</button>
@@ -39,7 +40,7 @@
     </form>
     <section>
       <h3 class="sc">Comments on this scenario</h3>
-      <ol id="notes" class="fe-notes">{{range .Notes}}<li><span class="fe-note-n">{{.N}}</span><div><div class="fe-where mono"><span>{{.Side}}</span><span class="fe-sel" title="{{.Selector}}">{{.Selector}}</span></div><p>{{.Text}}</p></div></li>{{else}}<li class="empty">No comments yet.</li>{{end}}</ol>
+      <ol id="notes" class="fe-notes">{{range .Notes}}<li><span class="fe-note-n">{{.N}}</span><div><div class="fe-where mono"><span>{{if eq .Side "base"}}before{{else}}after the agent{{end}}</span><span class="fe-sel" title="{{.Selector}}">{{.Selector}}</span></div><p>{{.Text}}</p></div></li>{{else}}<li class="empty">No comments yet.</li>{{end}}</ol>
     </section>
   </aside>
 </main>
