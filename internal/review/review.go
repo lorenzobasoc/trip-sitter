@@ -49,6 +49,10 @@ type Round struct {
 	Missed     []string                 `json:"missed"`    // Key delle change alte/medie che nessuna segnalazione cita
 	Untested   []string                 `json:"untested"`  // template di head che nessuna richiesta raggiunge
 	Endpoints  []string                 `json:"endpoints"` // template OpenAPI di head
+	// IgnoredImports: hunk non dichiarati fatti solo di import, scartati prima della pagina.
+	IgnoredImports int `json:"ignored_imports"`
+	// ApprovedRefs: voci non-change approvate con il loro gruppo (hunk "file:start-end", ID di segnalazione, endpoint non testato).
+	ApprovedRefs []string `json:"approved_refs"`
 	// SuggestedRules: regole proposte dalle approvazioni ripetute (feature 13), calcolate a ogni giro.
 	SuggestedRules []rules.Rule `json:"suggested_rules"`
 	// ReviewerError: revisore non disponibile (il giro va avanti comunque).
@@ -78,6 +82,7 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 	if r.ByIntent, r.Undeclared, err = intent.Assign(projectDir, hunks, r.Intents); err != nil {
 		return nil, err
 	}
+	r.Undeclared, r.IgnoredImports = dropImports(r.Undeclared)
 	if r.Area.BE {
 		if err := runBackend(ctx, projectDir, stateDir, cfg, env, hunks, r); err != nil {
 			return nil, err
@@ -90,6 +95,9 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 	}
 	approved, err := Approved(stateDir)
 	if err != nil {
+		return nil, err
+	}
+	if r.ApprovedRefs, err = ApprovedRefs(stateDir); err != nil {
 		return nil, err
 	}
 	r.N = 1
@@ -122,6 +130,17 @@ func Run(ctx context.Context, projectDir string, cfg config.Config, env []string
 		}
 	}
 	return r, nil
+}
+
+// dropImports toglie gli hunk non dichiarati fatti solo di import; restituisce quanti ne ha tolti.
+func dropImports(hs []intent.Hunk) ([]intent.Hunk, int) {
+	kept := slices.DeleteFunc(slices.Clone(hs), intent.IsImportOnly)
+	return kept, len(hs) - len(kept)
+}
+
+// HunkRef è il riferimento di un hunk non dichiarato: "file:start-end".
+func HunkRef(h intent.Hunk) string {
+	return fmt.Sprintf("%s:%d-%d", h.File, h.Start, h.End)
 }
 
 // diffText riunisce gli hunk di head per il revisore: file:righe, poi le righe +/-.
@@ -422,6 +441,38 @@ func Approved(stateDir string) (map[string]bool, error) {
 		ok[a.Key] = true
 	}
 	return ok, nil
+}
+
+func refsPath(stateDir string) string { return filepath.Join(stateDir, "approved-refs.json") }
+
+// ApprovedRefs legge le voci non-change approvate; file assente → nil, nil.
+func ApprovedRefs(stateDir string) ([]string, error) {
+	data, err := os.ReadFile(refsPath(stateDir))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var refs []string
+	if err := json.Unmarshal(data, &refs); err != nil {
+		return nil, fmt.Errorf("approved-refs.json: %w", err)
+	}
+	return refs, nil
+}
+
+// ApproveRefs aggiunge le voci non-change ad approved-refs.json, una volta per ref.
+func ApproveRefs(stateDir string, refs []string) error {
+	all, err := ApprovedRefs(stateDir)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if !slices.Contains(all, ref) {
+			all = append(all, ref)
+		}
+	}
+	return writeJSON(refsPath(stateDir), all)
 }
 
 func writeJSON(path string, v any) error {

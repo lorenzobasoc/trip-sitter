@@ -18,9 +18,11 @@
 <main class="page">
 {{template "page" .}}
 {{with .Tests}}{{template "tests" .}}{{end}}
+{{with .Change}}{{template "change" .}}{{end}}
 {{with .Map}}{{template "map" .}}{{end}}
 </main>
-<footer class="prompt"><span class="caret">&gt;</span>{{with .Map}}<span class="prompt-text">Click an endpoint to see the path of its request</span>{{end}}<span class="cursor" aria-hidden="true"></span></footer>
+<footer class="prompt"><span class="caret">&gt;</span>{{with .Prompt}}<span class="prompt-text">{{.}}</span>{{end}}<span class="cursor" aria-hidden="true"></span></footer>
+<script src="/static/app.js" defer></script>
 </body>
 </html>{{end}}
 

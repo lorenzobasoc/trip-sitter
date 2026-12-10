@@ -603,3 +603,326 @@ body.app {
 }
 
 .pipe-node .empty { font-size: 12px; line-height: 1.5; }
+
+[hidden] { display: none !important; }
+
+/* pagina Changes: un gruppo aperto, gli altri chiusi sotto */
+.change-frame {
+  margin-top: 28px;
+  padding: 30px 22px 22px;
+  border: 2px solid var(--text);
+}
+
+.change-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.letter {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 2px solid var(--text);
+  font: 16px/1 var(--pixel);
+  color: var(--text);
+}
+
+.change-titles {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.change-title {
+  margin: 0;
+  font: 700 15px/1.3 var(--mono);
+  color: var(--title);
+}
+
+.change-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.change-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 480px);
+  gap: 18px;
+  margin-top: 22px;
+}
+
+/* commenti scritti: "YOU › CHANGE …" sotto il titolo, "YOU › LINES …" sotto la riga */
+.note-you {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--panel-active);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--title);
+  overflow-wrap: anywhere;
+}
+
+.note-who {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.code-line + .note-you,
+.code-line ~ .note-you {
+  margin: 6px 14px 8px 62px;
+}
+
+.composer {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  background: var(--panel-active);
+}
+
+.composer textarea {
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--title);
+  font: 13px/1.5 var(--mono);
+  resize: vertical;
+}
+
+.composer-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.composer-range {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.code-panel {
+  min-width: 0;
+  padding: 14px 0;
+  border: 1px solid var(--line);
+}
+
+.hunk + .hunk {
+  margin-top: 14px;
+}
+
+.hunk-tag {
+  margin: 0 14px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.code-line {
+  display: flex;
+  align-items: baseline;
+  font-size: 12.5px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.code-line[data-mark="+"] {
+  background: rgba(57, 255, 107, 0.12);
+  color: var(--ok);
+}
+
+.code-line[data-mark="-"] {
+  background: rgba(255, 90, 90, 0.14);
+  color: var(--bad);
+}
+
+.code-line[data-selected="true"] {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.ln,
+.ln[type="button"] {
+  flex: none;
+  width: 46px;
+  margin: 0;
+  padding: 0 12px 0 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: right;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ln:hover {
+  color: var(--title);
+  text-decoration: underline;
+}
+
+.mark {
+  flex: none;
+  width: 16px;
+  font-weight: 700;
+}
+
+.code-text {
+  flex: 1;
+  min-width: 0;
+  padding-right: 14px;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.observed {
+  align-self: start;
+  margin-top: 0;
+  padding: 28px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.behavior,
+.problem {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--panel-active);
+}
+
+.behavior {
+  border: 1px solid var(--changed);
+}
+
+.problem {
+  border: 1px dashed var(--text);
+}
+
+.behavior-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.behavior-name {
+  font-weight: 700;
+  color: var(--title);
+  overflow-wrap: anywhere;
+}
+
+.relevance {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--changed);
+}
+
+.before-after {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.before-after .label {
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.before,
+.after {
+  margin: 4px 0 0;
+  font: 14px/1.4 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.before { color: var(--bad); }
+.after { color: var(--ok); }
+
+.absent {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.problem-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.problem-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.problem-where {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.untested,
+.state-line {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.frame.closed {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 16px 18px;
+  border: 2px solid var(--line);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.frame.closed:hover {
+  background: var(--panel-active);
+}
+
+.closed-letter {
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.closed-title {
+  color: var(--text);
+}
+
+.closed-info {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: right;
+}
+
+.error {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--bad);
+  color: var(--bad);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

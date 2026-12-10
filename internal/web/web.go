@@ -39,7 +39,7 @@ const addr = "127.0.0.1:18100"
 // Previews: componente → [URL base, URL head] dell'anteprima.
 type Previews map[string][2]string
 
-//go:embed templates/index.html templates/fe.html templates/shell.html templates/page.html
+//go:embed templates/index.html templates/fe.html templates/shell.html templates/page.html templates/change.html
 var templatesFS embed.FS
 
 //go:embed static
@@ -48,7 +48,7 @@ var staticFS embed.FS
 var (
 	indexTmpl = template.Must(template.New("index.html").Funcs(template.FuncMap{"valueLines": valueLines}).ParseFS(templatesFS, "templates/index.html"))
 	feTmpl    = template.Must(template.ParseFS(templatesFS, "templates/fe.html"))
-	shellTmpl = template.Must(template.ParseFS(templatesFS, "templates/shell.html", "templates/page.html")).Lookup("shell")
+	shellTmpl = template.Must(template.ParseFS(templatesFS, "templates/shell.html", "templates/page.html", "templates/change.html")).Lookup("shell")
 )
 
 var errUnknownTarget = errors.New("unknown target")
@@ -197,12 +197,19 @@ type shellData struct {
 	Round                  int
 	Cards                  []Card
 	Head                   Heading
-	Tests                  *testsPage // solo la pagina Tests
-	Map                    *mapPage   // solo la pagina Endpoint map
+	pageBody
 }
 
-// page rende una pagina della shell; active è il numero (1-4) della card corrente, tests e m il corpo delle pagine Tests e Endpoint map.
-func (s *server) page(w http.ResponseWriter, title string, active int, head Heading, tests *testsPage, m *mapPage) {
+// pageBody è il corpo di una pagina, oltre al titolo: ogni pagina valorizza solo il suo campo.
+type pageBody struct {
+	Tests  *testsPage  // solo la pagina Tests
+	Map    *mapPage    // solo la pagina Endpoint map
+	Change *changePage // solo la pagina Backend › Changes
+	Prompt string      // testo della riga di prompt in basso
+}
+
+// page rende una pagina della shell; active è il numero (1-4) della card corrente.
+func (s *server) page(w http.ResponseWriter, title string, active int, head Heading, body pageBody) {
 	s.mu.Lock()
 	cs := cards(s.r, active)
 	round := s.r.N
@@ -211,14 +218,13 @@ func (s *server) page(w http.ResponseWriter, title string, active int, head Head
 		head.Primary = nextAction(cs, active)
 	}
 	s.render(w, shellTmpl, shellData{
-		Title:   fmt.Sprintf("trip-sitter · %s · round %d", title, round),
-		Project: s.project,
-		Branch:  s.branch,
-		Round:   round,
-		Cards:   cs,
-		Head:    head,
-		Tests:   tests,
-		Map:     m,
+		Title:    fmt.Sprintf("trip-sitter · %s · round %d", title, round),
+		Project:  s.project,
+		Branch:   s.branch,
+		Round:    round,
+		Cards:    cs,
+		Head:     head,
+		pageBody: body,
 	})
 }
 
@@ -239,7 +245,7 @@ func (s *server) tests(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	body := testsOf(s.r)
 	s.mu.Unlock()
-	s.page(w, "Tests", 1, Heading{Title: "Tests"}, body, nil)
+	s.page(w, "Tests", 1, Heading{Title: "Tests"}, pageBody{Tests: body})
 }
 
 // testsPage è il corpo della pagina Tests: esiti dei tool, comandi registrati, richieste e endpoint non testati.
@@ -288,12 +294,53 @@ func runSummary(t evidence.TestRun) string {
 	return strings.Join(parts, ", ")
 }
 
+// backend è la pagina Changes: un gruppo aperto (?change=n, altrimenti il primo con voci aperte), gli altri chiusi.
 func (s *server) backend(w http.ResponseWriter, req *http.Request) {
 	if be, _ := s.sides(); !be {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend", Active: true}, {Label: "Endpoint map", Href: "/backend/map"}}}, nil, nil)
+	s.mu.Lock()
+	open, err := feedback.Open(s.stateDir)
+	if err != nil {
+		s.mu.Unlock()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	cp, ok := changePageOf(s.r, pageGroups(s.r), open, req.URL.Query().Get("change"))
+	prompt := ""
+	if cp != nil && !cp.Empty {
+		prompt = fmt.Sprintf("%s written · %s still to review", counted(len(open), "comment"), counted(unapprovedChanges(s.r), "difference"))
+	}
+	s.mu.Unlock()
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	head := Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend", Active: true}, {Label: "Endpoint map", Href: "/backend/map"}}}
+	switch {
+	case cp.Empty:
+		head.Primary = Action{Label: "NEXT · RECAP ▶", Href: "/recap"}
+	default:
+		head.Title = fmt.Sprintf("Change %d of %d · %s", cp.Pos, cp.Total, cp.Title)
+		head.Subtitle = "See what changed, then approve it or write what needs fixing."
+		head.Primary = Action{Label: "APPROVE AND NEXT ▶", Group: cp.Letter, Next: cp.Next}
+		head.Secondary = Action{Label: "SKIP FOR NOW", Href: cp.Next}
+	}
+	s.page(w, "Backend", 2, head, pageBody{Change: cp, Prompt: prompt})
+}
+
+// unapprovedChanges conta le Key delle change ancora da approvare (una per Key).
+func unapprovedChanges(r *review.Round) int {
+	n := 0
+	for _, g := range pageGroups(r) {
+		for _, e := range g.Entries {
+			if e.Kind == "change" && e.State != "approved" {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func (s *server) backendMap(w http.ResponseWriter, req *http.Request) {
@@ -304,7 +351,7 @@ func (s *server) backendMap(w http.ResponseWriter, req *http.Request) {
 	s.mu.Lock()
 	m := mapOf(s.r, req.URL.Query().Get("endpoint"))
 	s.mu.Unlock()
-	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend"}, {Label: "Endpoint map", Href: "/backend/map", Active: true}}}, nil, m)
+	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend"}, {Label: "Endpoint map", Href: "/backend/map", Active: true}}}, pageBody{Map: m, Prompt: "Click an endpoint to see the path of its request"})
 }
 
 // mapPage è il corpo della pagina Endpoint map: i gruppi e, se l'endpoint esiste, il suo dettaglio.
@@ -328,7 +375,7 @@ func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend", Active: true}, {Label: "Components", Href: "/frontend/components"}}}, nil, nil)
+	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend", Active: true}, {Label: "Components", Href: "/frontend/components"}}}, pageBody{})
 }
 
 func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
@@ -336,12 +383,12 @@ func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}}, nil, nil)
+	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}}, pageBody{})
 }
 
 // recap è segnaposto: l'unica decisione del round (APPROVE ROUND, SEND BACK) arriva col Task 5.
 func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
-	s.page(w, "Recap", 4, Heading{Title: "Recap", Primary: Action{Label: "APPROVE ROUND"}}, nil, nil)
+	s.page(w, "Recap", 4, Heading{Title: "Recap", Primary: Action{Label: "APPROVE ROUND"}}, pageBody{})
 }
 
 func (s *server) index(w http.ResponseWriter, req *http.Request) {
@@ -438,42 +485,104 @@ func (s *server) fe(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+// approve approva una change (key) o tutte le voci di un gruppo (group) che non hanno un commento aperto.
 func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 	var body struct {
-		Key string `json:"key"`
+		Key   string `json:"key"`
+		Group string `json:"group"`
 	}
 	if !decodeBody(w, req, &body) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := slices.IndexFunc(s.r.Changes, func(c model.Change) bool { return c.Key == body.Key })
-	if i < 0 {
-		http.Error(w, "unknown change", http.StatusNotFound)
-		return
+	var keys, refs []string
+	if body.Group != "" {
+		var err error
+		if keys, refs, err = s.groupEntries(body.Group); errors.Is(err, errUnknownGroup) {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		} else if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else {
+		if !slices.ContainsFunc(s.r.Changes, func(c model.Change) bool { return c.Key == body.Key }) {
+			http.Error(w, "unknown change", http.StatusNotFound)
+			return
+		}
+		keys = []string{body.Key}
 	}
-	if err := review.Approve(s.stateDir, s.r.Changes[i], s.r.N); err != nil {
+	if err := s.approveEntries(keys, refs); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	for j := range s.r.Changes { // stessa Key in più richieste: le approvo tutte, pagina e verdetto leggono da qui
-		if s.r.Changes[j].Key == body.Key {
-			s.r.Changes[j].Approved = true
+	w.WriteHeader(http.StatusNoContent)
+}
+
+var errUnknownGroup = errors.New("unknown group")
+
+// groupEntries elenca le Key e le altre voci del gruppo letter che non hanno un commento aperto; il chiamante tiene s.mu.
+func (s *server) groupEntries(letter string) (keys, refs []string, err error) {
+	gs := pageGroups(s.r)
+	i := slices.IndexFunc(gs, func(g group) bool { return g.Letter == letter })
+	if i < 0 {
+		return nil, nil, errUnknownGroup
+	}
+	open, err := feedback.Open(s.stateDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range gs[i].Entries {
+		if slices.ContainsFunc(open, func(c feedback.Comment) bool { return c.Target.Kind == e.Kind && c.Target.Ref == e.Ref }) {
+			continue
+		}
+		if e.Kind == "change" {
+			keys = append(keys, e.Ref)
+		} else {
+			refs = append(refs, e.Ref)
+		}
+	}
+	return keys, refs, nil
+}
+
+// approveEntries approva le Key e registra le voci non-change, poi ricalcola le regole proposte; il chiamante tiene s.mu.
+func (s *server) approveEntries(keys, refs []string) error {
+	for _, key := range keys {
+		i := slices.IndexFunc(s.r.Changes, func(c model.Change) bool { return c.Key == key })
+		if i < 0 {
+			continue
+		}
+		if err := review.Approve(s.stateDir, s.r.Changes[i], s.r.N); err != nil {
+			return err
+		}
+		for j := range s.r.Changes { // stessa Key in più richieste: le approvo tutte, pagina e verdetto leggono da qui
+			if s.r.Changes[j].Key == key {
+				s.r.Changes[j].Approved = true
+			}
+		}
+	}
+	if len(refs) > 0 {
+		if err := review.ApproveRefs(s.stateDir, refs); err != nil {
+			return err
+		}
+		for _, ref := range refs {
+			if !slices.Contains(s.r.ApprovedRefs, ref) {
+				s.r.ApprovedRefs = append(s.r.ApprovedRefs, ref)
+			}
 		}
 	}
 	// Una seconda approvazione può far nascere una regola: la si propone già in questo giro.
 	apps, err := review.Approvals(s.stateDir)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return err
 	}
 	stored, err := rules.Load(s.stateDir)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return err
 	}
 	s.r.SuggestedRules = rules.Suggest(apps, stored)
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // acceptRule salva la regola proposta e la toglie dalle proposte della pagina servita.
@@ -574,6 +683,26 @@ func (s *server) evidence(t feedback.Target, baseHTML, headHTML string) (map[str
 		for _, in := range s.r.Intents {
 			if in.ID == t.Ref {
 				return map[string]any{"intent_id": in.ID, "title": in.Title}, nil
+			}
+		}
+		return nil, errUnknownTarget
+	case "lines":
+		// Il ref è "file:start-end" di head: deve stare dentro un solo hunk, dell'intento o non dichiarato.
+		file, start, end, ok := parseLinesRef(t.Ref)
+		if !ok {
+			return nil, fmt.Errorf("invalid lines ref: %q", t.Ref)
+		}
+		lines := fmt.Sprintf("%d-%d", start, end)
+		for _, in := range s.r.Intents {
+			for _, h := range s.r.ByIntent[in.ID] {
+				if h.File == file && h.Start <= start && end <= h.End {
+					return map[string]any{"file": file, "lines": lines, "text": chosenLines(h, start, end), "intent_id": in.ID}, nil
+				}
+			}
+		}
+		for _, h := range s.r.Undeclared {
+			if h.File == file && h.Start <= start && end <= h.End {
+				return map[string]any{"file": file, "lines": lines, "text": chosenLines(h, start, end)}, nil
 			}
 		}
 		return nil, errUnknownTarget

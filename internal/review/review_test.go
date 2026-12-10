@@ -251,3 +251,26 @@ func TestRunFillsEndpoints(t *testing.T) {
 		t.Fatalf("Endpoints = %v, voluti i template di head", r.Endpoints)
 	}
 }
+
+func TestRunDropsImportOnlyUndeclared(t *testing.T) {
+	testutil.RequireDeps(t)
+	dir := testutil.NewSampleRepo(t)
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Backend.Port = freePort(t)
+	cfg.Reviewer.Disabled = true
+	r, err := Run(context.Background(), dir, cfg, testutil.BackendEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.IgnoredImports != 2 {
+		t.Fatalf("IgnoredImports = %d, voluti 2 (i due import di backend/app/main.py)", r.IgnoredImports)
+	}
+	for _, h := range r.Undeclared {
+		if intent.IsImportOnly(h) {
+			t.Fatalf("un hunk di soli import resta in Undeclared: %+v", h)
+		}
+	}
+}

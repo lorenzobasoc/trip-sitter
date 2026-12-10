@@ -1,0 +1,60 @@
+{{define "change"}}{{if .Empty}}<p class="empty">No changes in this round.</p>{{else}}
+<p class="error" role="alert" hidden></p>
+<section class="frame change-frame" data-group="{{.Letter}}">
+  <h2 class="frame-title">CHANGE {{.Pos}}</h2>
+  <div class="change-top">
+    <span class="letter" aria-hidden="true">{{.Letter}}</span>
+    <div class="change-titles">
+      <h3 class="change-title">{{.Title}}</h3>
+      {{with .Note}}<p class="change-note">{{.}}</p>{{end}}
+    </div>
+    {{with .Intent}}<button type="button" class="btn" data-action="open-composer">+ COMMENT THIS CHANGE</button>{{end}}
+  </div>
+  {{range .Notes}}{{template "note" .}}{{end}}
+  {{with .Intent}}<form class="composer" data-kind="intent" data-ref="{{.}}" hidden>
+    <textarea name="text" required placeholder="What should change?"></textarea>
+    <div class="composer-actions"><button type="submit" class="btn">SAVE COMMENT</button><button type="button" class="btn" data-action="cancel-composer">CANCEL</button></div>
+  </form>{{end}}
+
+  <div class="change-body">
+    <div class="code-panel">
+      {{range .Hunks}}<div class="hunk" data-file="{{.File}}">
+        <p class="hunk-tag">{{.File}} · {{.Start}}-{{.End}}</p>
+        {{range .Lines}}<div class="code-line" data-mark="{{.Mark}}"{{if .N}} data-n="{{.N}}"{{end}}>
+          {{if .N}}<button type="button" class="ln" data-action="select-line" data-n="{{.N}}">{{.N}}</button>{{else}}<span class="ln"></span>{{end}}
+          <span class="mark" aria-hidden="true">{{.Mark}}</span><code class="code-text">{{.Text}}</code>
+        </div>{{range .Notes}}{{template "note" .}}{{end}}{{end}}
+        {{range .Notes}}{{template "note" .}}{{end}}
+        <form class="composer" data-kind="lines" data-ref="" hidden>
+          <p class="composer-range">LINES</p>
+          <textarea name="text" required placeholder="What should change?"></textarea>
+          <div class="composer-actions"><button type="submit" class="btn">SAVE COMMENT</button><button type="button" class="btn" data-action="cancel-composer">CANCEL</button></div>
+        </form>
+      </div>{{else}}<p class="empty">No lines in this change.</p>{{end}}
+    </div>
+
+    <section class="frame observed">
+      <h2 class="frame-title">OBSERVED BEHAVIOR</h2>
+      {{range .Behavior}}<article class="behavior" data-approved="{{.Approved}}">
+        <div class="behavior-top"><code class="behavior-name">{{.Name}}</code><span class="relevance">{{.Relevance}}{{if .Approved}} · APPROVED{{end}}</span></div>
+        <div class="before-after">
+          <div><p class="label">BEFORE</p>{{with .Before}}<pre class="before">{{.}}</pre>{{else}}<p class="absent">(absent)</p>{{end}}</div>
+          <div><p class="label">AFTER</p>{{with .After}}<pre class="after">{{.}}</pre>{{else}}<p class="absent">(absent)</p>{{end}}</div>
+        </div>
+        {{range .Notes}}{{template "note" .}}{{end}}
+      </article>{{end}}
+      {{range .Problems}}<article class="problem" data-approved="{{.Approved}}">
+        <p class="problem-title">{{.Title}}</p>
+        <p class="problem-text">{{.Text}}</p>
+        <p class="problem-where"><code>{{.Where}}</code></p>
+        {{range .Notes}}{{template "note" .}}{{end}}
+      </article>{{end}}
+      {{range .Untested}}<p class="untested"><code>{{.}}</code> · untested endpoint</p>{{end}}
+      <p class="state-line">{{.State}}</p>
+    </section>
+  </div>
+</section>
+{{range .Others}}<a class="frame closed" href="{{.Href}}"><span class="closed-letter">{{.Letter}}</span><span class="closed-title">{{.Title}}</span><span class="closed-info">{{.Info}}</span></a>
+{{end}}{{end}}{{end}}
+
+{{define "note"}}<div class="note-you"><span class="note-who">YOU › {{.Label}}</span> {{.Text}}</div>{{end}}

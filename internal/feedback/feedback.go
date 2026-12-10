@@ -11,7 +11,7 @@ import (
 )
 
 type Target struct {
-	Kind string `json:"kind"` // change|element|intent|undeclared|finding
+	Kind string `json:"kind"` // change|element|intent|undeclared|finding|lines
 	Ref  string `json:"ref"`  // Key della change | "Cart|pieno|head|<selettore>" | intent ID | "file:start-end" | ID finding (f001)
 }
 

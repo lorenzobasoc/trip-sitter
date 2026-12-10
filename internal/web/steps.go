@@ -32,7 +32,11 @@ var stateLabels = map[string]string{
 }
 
 // Action è un bottone del titolo; senza Href è un bottone, non un link.
-type Action struct{ Label, Href string }
+// Group e Next: il bottone approva il gruppo e poi va a Next.
+type Action struct {
+	Label, Href string
+	Group, Next string
+}
 
 // Tab è una scheda sotto il titolo.
 type Tab struct {
@@ -144,11 +148,16 @@ func recapCard(cs []Card) Card {
 func openGroups(gs []group) int {
 	n := 0
 	for _, g := range gs {
-		if slices.ContainsFunc(g.Entries, func(e entry) bool { return e.State != "approved" }) {
+		if groupOpen(g) {
 			n++
 		}
 	}
 	return n
+}
+
+// groupOpen: il gruppo ha almeno una voce non approvata.
+func groupOpen(g group) bool {
+	return slices.ContainsFunc(g.Entries, func(e entry) bool { return e.State != "approved" })
 }
 
 // headDown: il lato after non risponde a nessuna richiesta (o non ha girato affatto).

@@ -121,7 +121,7 @@ func TestManualServeFixture(t *testing.T) {
 		},
 		ByIntent: map[string][]intent.Hunk{
 			"rate-cache":       {{File: "backend/app/pricing.py", Start: 13, End: 15, Text: "+_rates: dict[str, float] = {}\n+def get_rate(currency: str) -> float:\n+    return _rates.setdefault(currency, fetch_rate(currency))"}},
-			"loyalty-discount": {{File: "backend/app/pricing.py", Start: 20, End: 22, Text: "+    if customer.is_loyal:\n+        return subtotal * 0.10\n+    return 0.0"}},
+			"loyalty-discount": {{File: "backend/app/pricing.py", Start: 20, End: 22, Text: "-    return subtotal\n+    if customer.is_loyal:\n+        return subtotal * 0.10\n+    return 0.0"}},
 		},
 		Undeclared: []intent.Hunk{
 			{File: "backend/app/main.py", Start: 41, End: 41, Text: `+            "created_at": u.created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),`},
@@ -145,6 +145,14 @@ func TestManualServeFixture(t *testing.T) {
 		Target:   feedback.Target{Kind: "change", Ref: totalKey},
 		Text:     "Check the loyalty tier too, not only the subtotal.",
 		Evidence: map[string]any{"endpoint": "POST /cart/total", "base": "90.00", "head": "85.50"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := feedback.Add(stateDir, feedback.Comment{
+		Round:    r.N,
+		Target:   feedback.Target{Kind: "lines", Ref: "backend/app/pricing.py:21-22"},
+		Text:     "Use the customer's tier, not only the loyalty flag.",
+		Evidence: map[string]any{"file": "backend/app/pricing.py", "lines": "21-22", "intent_id": "loyalty-discount"},
 	}); err != nil {
 		t.Fatal(err)
 	}

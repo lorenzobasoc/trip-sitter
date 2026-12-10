@@ -1,0 +1,230 @@
+package web
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"trip-sitter/internal/feedback"
+	"trip-sitter/internal/review"
+)
+
+// changePage è il corpo della pagina Backend › Changes: il gruppo aperto, gli altri gruppi chiusi sotto.
+type changePage struct {
+	Empty      bool // nessun gruppo: nessuna modifica nel round
+	Pos, Total int  // "Change Pos of Total"
+	Letter     string
+	Title      string
+	Note       string
+	Intent     string     // ID dell'intento ("" per X e Y): target di COMMENT THIS CHANGE
+	Notes      []noteView // commenti sull'intento
+	Hunks      []hunkView
+	Behavior   []behaviorView
+	Problems   []problemView
+	Untested   []string
+	State      string     // "to review: not approved yet" | "approved"
+	Next       string     // pagina della modifica successiva con voci aperte, o il Recap
+	Others     []otherRow // gli altri gruppi, chiusi
+}
+
+// hunkView è un hunk con le righe numerate e i commenti sulle sue righe.
+type hunkView struct {
+	File       string
+	Start, End int
+	Lines      []lineView
+	Notes      []noteView // commenti sull'hunk intero o su un intervallo che non finisce su una riga +
+}
+
+type lineView struct {
+	codeLine
+	Notes []noteView
+}
+
+// noteView è un commento scritto: etichetta ("CHANGE", "PROBLEM", "LINES 36-37") e testo.
+type noteView struct{ Label, Text string }
+
+type behaviorView struct {
+	Name, Relevance, Before, After string
+	Approved                       bool
+	Notes                          []noteView
+}
+
+type problemView struct {
+	Title, Text, Where string
+	Approved           bool
+	Notes              []noteView
+}
+
+// otherRow è un gruppo chiuso sotto la modifica corrente: un link alla sua pagina.
+type otherRow struct{ Href, Letter, Title, Info string }
+
+// changePageOf costruisce la pagina del gruppo n (1-based, param); "" apre il primo con voci aperte.
+// Restituisce false se il numero non esiste.
+func changePageOf(r *review.Round, gs []group, open []feedback.Comment, param string) (*changePage, bool) {
+	if len(gs) == 0 {
+		return &changePage{Empty: true}, true
+	}
+	cur := max(slices.IndexFunc(gs, groupOpen), 0)
+	if param != "" {
+		n, err := strconv.Atoi(param)
+		if err != nil || n < 1 || n > len(gs) {
+			return nil, false
+		}
+		cur = n - 1
+	}
+	g := gs[cur]
+	p := &changePage{Pos: cur + 1, Total: len(gs), Letter: g.Letter, Title: g.Title, Note: g.Note, Next: nextChange(gs, cur), State: "approved"}
+	if groupOpen(g) {
+		p.State = "to review: not approved yet"
+	}
+	if g.Intent != nil {
+		p.Intent = g.Intent.ID
+		p.Notes = notesFor(open, "intent", g.Intent.ID)
+	}
+	p.Hunks = hunksOf(g, open)
+	for _, e := range g.Entries {
+		switch e.Kind {
+		case "change":
+			p.Behavior = append(p.Behavior, behaviorOf(e, open))
+		case "finding":
+			p.Problems = append(p.Problems, problemOf(e, open))
+		case "untested":
+			p.Untested = append(p.Untested, e.Endpoint)
+		}
+	}
+	for i, o := range gs {
+		if i != cur {
+			p.Others = append(p.Others, otherRow{Href: changeHref(i), Letter: o.Letter, Title: o.Title, Info: groupInfo(o, r.IgnoredImports)})
+		}
+	}
+	return p, true
+}
+
+// changeHref è il link alla modifica i (indice 0-based).
+func changeHref(i int) string { return fmt.Sprintf("/backend?change=%d", i+1) }
+
+// nextChange: la modifica dopo cur con voci aperte, altrimenti il Recap.
+func nextChange(gs []group, cur int) string {
+	for i := cur + 1; i < len(gs); i++ {
+		if groupOpen(gs[i]) {
+			return changeHref(i)
+		}
+	}
+	return "/recap"
+}
+
+// groupInfo è la riga chiusa di un gruppo: conteggi per tipo, poi lo stato.
+func groupInfo(g group, ignored int) string {
+	var changes, hunks, problems, untested int
+	for _, e := range g.Entries {
+		switch e.Kind {
+		case "change":
+			changes++
+		case "undeclared":
+			hunks++
+		case "finding":
+			problems++
+		case "untested":
+			untested++
+		}
+	}
+	var parts []string
+	if changes > 0 {
+		parts = append(parts, counted(changes, "difference"))
+	}
+	if hunks > 0 {
+		parts = append(parts, counted(hunks, "hunk"))
+	}
+	if problems > 0 {
+		parts = append(parts, counted(problems, "problem"))
+	}
+	if untested > 0 {
+		parts = append(parts, counted(untested, "untested endpoint"))
+	}
+	if g.Letter == "X" && ignored > 0 {
+		parts = append(parts, counted(ignored, "import hunk")+" ignored")
+	}
+	state := "approved"
+	if groupOpen(g) {
+		state = "to review"
+	}
+	parts = append(parts, state)
+	return strings.Join(parts, " · ")
+}
+
+// hunksOf raccoglie gli hunk del gruppo (quelli dell'intento e i non dichiarati) con i commenti sulle righe.
+func hunksOf(g group, open []feedback.Comment) []hunkView {
+	hs := slices.Clone(g.Hunks)
+	for _, e := range g.Entries {
+		if e.Hunk != nil {
+			hs = append(hs, *e.Hunk)
+		}
+	}
+	out := make([]hunkView, 0, len(hs))
+	for _, h := range hs {
+		v := hunkView{File: h.File, Start: h.Start, End: h.End, Notes: notesFor(open, "undeclared", review.HunkRef(h))}
+		for _, l := range codeLines(h) {
+			v.Lines = append(v.Lines, lineView{codeLine: l})
+		}
+		for _, c := range open {
+			if c.Target.Kind != "lines" {
+				continue
+			}
+			file, start, end, ok := parseLinesRef(c.Target.Ref)
+			if !ok || file != h.File || start < h.Start || end > h.End {
+				continue
+			}
+			note := noteView{Label: fmt.Sprintf("LINES %d-%d", start, end), Text: c.Text}
+			if i := slices.IndexFunc(v.Lines, func(l lineView) bool { return l.Mark == "+" && l.N == end }); i >= 0 {
+				v.Lines[i].Notes = append(v.Lines[i].Notes, note)
+			} else {
+				v.Notes = append(v.Notes, note)
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func behaviorOf(e entry, open []feedback.Comment) behaviorView {
+	c := e.Change
+	name := c.Endpoint
+	if c.Path != "" {
+		name += " · " + strings.TrimPrefix(c.Path, "/")
+	}
+	return behaviorView{
+		Name:      name,
+		Relevance: c.RelevanceLabel,
+		Before:    valueLines(c.Kind, c.Base),
+		After:     valueLines(c.Kind, c.Head),
+		Approved:  e.State == "approved",
+		Notes:     notesFor(open, "change", e.Ref),
+	}
+}
+
+func problemOf(e entry, open []feedback.Comment) problemView {
+	f := e.Finding
+	return problemView{
+		Title:    "AI REVIEWER · " + strings.ToUpper(f.StatusLabel),
+		Text:     f.Text,
+		Where:    fmt.Sprintf("%s:%d · %s", f.File, f.Line, f.SeverityLabel),
+		Approved: e.State == "approved",
+		Notes:    notesFor(open, "finding", e.Ref),
+	}
+}
+
+// notesFor dà i commenti aperti con target kind e ref dati.
+func notesFor(open []feedback.Comment, kind, ref string) []noteView {
+	var out []noteView
+	for _, c := range open {
+		if c.Target.Kind == kind && c.Target.Ref == ref {
+			label := "CHANGE"
+			if kind == "finding" {
+				label = "PROBLEM"
+			}
+			out = append(out, noteView{Label: label, Text: c.Text})
+		}
+	}
+	return out
+}

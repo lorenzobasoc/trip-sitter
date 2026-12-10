@@ -15,6 +15,7 @@ import (
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/reviewer"
 	"trip-sitter/internal/rules"
+	"trip-sitter/internal/workspace"
 )
 
 func testRound(t *testing.T) (*review.Round, string) {
@@ -526,5 +527,163 @@ func TestIndexCommandsCollapsed(t *testing.T) {
 	i := strings.Index(body, "3 passed")
 	if i < 0 || strings.LastIndex(body[:i], "<details") < strings.LastIndex(body[:i], "</details>") {
 		t.Fatalf("lo stdout del comando non è dentro un <details>")
+	}
+}
+
+// linesRound: un giro con due intenti (sconto ha un hunk di due righe), una change per intento.
+func linesRound(t *testing.T) (*review.Round, string) {
+	t.Helper()
+	return &review.Round{
+		N:        1,
+		Area:     workspace.Area{BE: true},
+		Intents:  []intent.Intent{{ID: "sconto-15", Title: "Sconto 15%"}, {ID: "tasse", Title: "Tasse"}},
+		ByIntent: map[string][]intent.Hunk{"sconto-15": {{File: "backend/trips.py", Start: 36, End: 37, Text: "+q = q.filter(x)\n+items = q.all()"}}},
+		Changes: []model.Change{
+			{Key: "k1", Endpoint: "GET /trips", Kind: "changed", Path: "/items", Base: "5", Head: "3", Relevance: "high", Intents: []string{"sconto-15"}},
+			{Key: "k2", Endpoint: "GET /tax", Kind: "changed", Path: "/rate", Base: "1", Head: "2", Relevance: "medium", Intents: []string{"tasse"}},
+		},
+	}, t.TempDir()
+}
+
+func TestCommentOnLinesHasEvidence(t *testing.T) {
+	r, stateDir := linesRound(t)
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/comments", `{"target":{"kind":"lines","ref":"backend/trips.py:36-37"},"text":"use the time zone"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	open, err := feedback.Open(stateDir)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("Open = %+v, %v; voluto 1 commento", open, err)
+	}
+	ev := open[0].Evidence
+	if ev["intent_id"] != "sconto-15" || ev["lines"] != "36-37" || ev["text"] != "q = q.filter(x)\nitems = q.all()" {
+		t.Fatalf("evidenza = %+v", ev)
+	}
+}
+
+func TestCommentOnLinesOutsideHunk(t *testing.T) {
+	r, stateDir := linesRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	for _, ref := range []string{"backend/trips.py:30-40", "backend/trips.py:36-40", "backend/other.py:36-37"} {
+		body := `{"target":{"kind":"lines","ref":"` + ref + `"},"text":"x"}`
+		if rec := do(t, h, http.MethodPost, "/api/comments", body); rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: POST = %d, voluto 404", ref, rec.Code)
+		}
+	}
+}
+
+func TestCommentOnIntent(t *testing.T) {
+	r, stateDir := linesRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"intent","ref":"sconto-15"},"text":"keep it simple"}`); rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d", rec.Code)
+	}
+	body := do(t, h, http.MethodGet, "/backend?change=1", "").Body.String()
+	if !strings.Contains(body, "YOU › CHANGE") || !strings.Contains(body, "keep it simple") {
+		t.Fatalf("il commento sull'intento non compare nella pagina")
+	}
+}
+
+func TestChangePageShowsLineNumbersAndComment(t *testing.T) {
+	r, stateDir := linesRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"lines","ref":"backend/trips.py:36-37"},"text":"use the time zone"}`); rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d", rec.Code)
+	}
+	body := do(t, h, http.MethodGet, "/backend?change=1", "").Body.String()
+	for _, want := range []string{`data-n="36"`, `data-n="37"`, `>36</button>`, "LINES 36-37", "use the time zone", "Change 1 of 2 · Sconto 15%"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("la pagina non contiene %q", want)
+		}
+	}
+}
+
+func TestChangePageOpensFirstOpen(t *testing.T) {
+	r, stateDir := linesRound(t)
+	r.Changes[0].Approved = true
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/backend", "").Body.String()
+	if !strings.Contains(body, "Change 2 of 2 · Tasse") {
+		t.Fatalf("senza ?change non si apre la prima modifica con voci aperte")
+	}
+}
+
+func TestChangePageUnknownNumber(t *testing.T) {
+	r, stateDir := linesRound(t)
+	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/backend?change=9", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET ?change=9 = %d, voluto 404", rec.Code)
+	}
+}
+
+func TestApproveGroupApprovesAllItsKeys(t *testing.T) {
+	r, stateDir := linesRound(t)
+	r.Changes = append(r.Changes, model.Change{Key: "k3", Endpoint: "GET /trips", Kind: "added", Path: "/x", Head: "1", Relevance: "low", Intents: []string{"sconto-15"}})
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !r.Changes[0].Approved || !r.Changes[2].Approved || r.Changes[1].Approved {
+		t.Fatalf("approvate = %v %v %v; voluto k1 e k3 sì, k2 no", r.Changes[0].Approved, r.Changes[1].Approved, r.Changes[2].Approved)
+	}
+	apps, err := review.Approvals(stateDir)
+	if err != nil || len(apps) != 2 {
+		t.Fatalf("approved.json = %+v, %v; voluti 2", apps, err)
+	}
+}
+
+func TestApproveGroupWithOpenCommentKeepsThatKeyOpen(t *testing.T) {
+	r, stateDir := linesRound(t)
+	r.Changes = append(r.Changes, model.Change{Key: "k3", Endpoint: "GET /trips", Kind: "added", Path: "/x", Head: "1", Relevance: "low", Intents: []string{"sconto-15"}})
+	if _, err := feedback.Add(stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "not yet"}); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d", rec.Code)
+	}
+	if r.Changes[0].Approved || !r.Changes[2].Approved {
+		t.Fatalf("k1 con commento aperto deve restare aperta; k3 approvata")
+	}
+}
+
+func TestSkipApprovesNothing(t *testing.T) {
+	r, stateDir := linesRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodGet, "/backend?change=1", ""); rec.Code != http.StatusOK {
+		t.Fatalf("GET = %d", rec.Code)
+	}
+	apps, _ := review.Approvals(stateDir)
+	refs, _ := review.ApprovedRefs(stateDir)
+	if r.Changes[0].Approved || len(apps) != 0 || len(refs) != 0 {
+		t.Fatalf("SKIP non deve approvare nulla: approved=%v approvals=%v refs=%v", r.Changes[0].Approved, apps, refs)
+	}
+}
+
+func TestApproveGroupUnknown(t *testing.T) {
+	r, stateDir := linesRound(t)
+	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"group":"Z"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("POST = %d, voluto 404", rec.Code)
+	}
+}
+
+// Un gruppo fatto solo di un hunk non dichiarato si chiude con l'approvazione del gruppo X.
+func TestApproveGroupClearsUndeclaredHunk(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, Undeclared: []intent.Hunk{{File: "backend/main.py", Start: 10, End: 12, Text: "+created = 1\n+x = 2"}}}
+	stateDir := t.TempDir()
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if cardOf(t, cards(r, 2), 2).State != "review" {
+		t.Fatalf("prima dell'approvazione la card BACKEND deve essere da rivedere")
+	}
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"X"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	refs, err := review.ApprovedRefs(stateDir)
+	if err != nil || !slices.Equal(refs, []string{"backend/main.py:10-12"}) {
+		t.Fatalf("approved-refs = %v, %v", refs, err)
+	}
+	if cardOf(t, cards(r, 2), 2).State != "ok" {
+		t.Fatalf("dopo l'approvazione la card BACKEND deve essere ok")
+	}
+	if len(review.Blocking(r).Undeclared) != 0 {
+		t.Fatalf("l'hunk approvato non deve più bloccare il verdetto")
 	}
 }

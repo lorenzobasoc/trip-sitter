@@ -2,6 +2,7 @@ package review
 
 import (
 	"fmt"
+	"slices"
 
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/reviewer"
@@ -40,12 +41,20 @@ func Blocking(r *Round) Blockers {
 		}
 	}
 	for _, f := range r.Findings {
-		if f.Status == "confirmed" && isOpen(f, approved) {
+		if f.Status == "confirmed" && isOpen(f, approved) && !slices.Contains(r.ApprovedRefs, f.ID) {
 			b.Findings = append(b.Findings, f.ID)
 		}
 	}
-	b.Undeclared = r.Undeclared
-	b.Untested = r.Untested
+	for _, h := range r.Undeclared {
+		if !slices.Contains(r.ApprovedRefs, HunkRef(h)) {
+			b.Undeclared = append(b.Undeclared, h)
+		}
+	}
+	for _, e := range r.Untested {
+		if !slices.Contains(r.ApprovedRefs, e) {
+			b.Untested = append(b.Untested, e)
+		}
+	}
 	return b
 }
 

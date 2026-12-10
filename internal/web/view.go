@@ -3,7 +3,6 @@ package web
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,10 +147,14 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 		blocking := slices.Contains(b.High, c.Key) || slices.Contains(b.Medium, c.Key)
 		gs[g].Entries = append(gs[g].Entries, entry{Kind: "change", State: st, Blocking: blocking, Ref: c.Key, Also: also, Change: c})
 	}
-	for i := range b.Undeclared {
-		h := &b.Undeclared[i]
-		ref := fmt.Sprintf("%s:%d-%d", h.File, h.Start, h.End)
-		gs[x].Entries = append(gs[x].Entries, entry{Kind: "undeclared", State: "open", Blocking: true, Ref: ref, Hunk: h})
+	for i := range r.Undeclared {
+		h := &r.Undeclared[i]
+		ref := review.HunkRef(*h)
+		st, blocking := "open", true
+		if slices.Contains(r.ApprovedRefs, ref) {
+			st, blocking = "approved", false
+		}
+		gs[x].Entries = append(gs[x].Entries, entry{Kind: "undeclared", State: st, Blocking: blocking, Ref: ref, Hunk: h})
 	}
 	for i := range findings {
 		f := &findings[i]
@@ -171,16 +174,20 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 		}
 		st := "open"
 		switch {
+		case slices.Contains(r.ApprovedRefs, f.ID), f.Status == "confirmed" && !slices.Contains(b.Findings, f.ID):
+			st = "approved"
 		case f.Status == "unverified":
 			st = "unverified"
-		case f.Status == "confirmed" && !slices.Contains(b.Findings, f.ID):
-			st = "approved"
 		}
 		blocking := slices.Contains(b.Findings, f.ID)
 		gs[g].Entries = append(gs[g].Entries, entry{Kind: "finding", State: st, Blocking: blocking, Ref: f.ID, Finding: f})
 	}
-	for _, u := range b.Untested {
-		gs[y].Entries = append(gs[y].Entries, entry{Kind: "untested", State: "open", Blocking: true, Endpoint: u})
+	for _, u := range r.Untested {
+		st, blocking := "open", true
+		if slices.Contains(r.ApprovedRefs, u) {
+			st, blocking = "approved", false
+		}
+		gs[y].Entries = append(gs[y].Entries, entry{Kind: "untested", State: st, Blocking: blocking, Ref: u, Endpoint: u})
 	}
 
 	for i := range gs {
