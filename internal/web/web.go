@@ -178,10 +178,10 @@ type commandView struct {
 // branchOf legge il ramo git del progetto; "" se la cartella non è un repository.
 func branchOf(stateDir string) string {
 	out, err := workspace.Git(filepath.Dir(stateDir), "rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return ""
+	if b := strings.TrimSpace(out); err == nil && b != "HEAD" { // "HEAD" = detached
+		return b
 	}
-	return strings.TrimSpace(out)
+	return ""
 }
 
 // sides dice quali lati hanno modifiche, letto sotto lock.

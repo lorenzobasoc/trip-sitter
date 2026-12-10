@@ -115,7 +115,7 @@ body.app {
   gap: 12px;
   min-height: 84px;
   padding: 20px 18px 14px;
-  border: 2px solid var(--c);
+  border: 2px solid var(--line);
   background: var(--panel);
   color: var(--c);
   text-decoration: none;
@@ -167,7 +167,7 @@ body.app {
 .card[aria-current="step"] {
   --c: var(--accent);
   padding: 19px 17px 13px;
-  border-width: 3px;
+  border: 3px solid var(--accent);
   background: var(--panel-active);
   box-shadow: 0 0 28px rgba(111, 211, 255, 0.33);
 }
@@ -261,6 +261,7 @@ body.app {
 .btn.primary[aria-disabled="true"] {
   background: var(--panel-active);
   border-color: transparent;
+  color: var(--muted);
 }
 
 .btn[aria-busy="true"] {
