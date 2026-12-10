@@ -96,6 +96,7 @@ type server struct {
 type pendingDecision struct {
 	keys, refs []string
 	until      time.Time
+	resolved   chan struct{} // chiuso quando la decisione finisce: consegnata, fallita o annullata
 }
 
 // Handler serve le rotte della review. La decisione viene inviata su decided al più una volta.
@@ -137,14 +138,21 @@ func Serve(ctx context.Context, stateDir string, r *review.Round, pv Previews) (
 		return "", fmt.Errorf("UI non disponibile su %s: %w", addr, err)
 	}
 	decided := make(chan string, 1)
-	srv := &http.Server{Handler: Handler(stateDir, r, pv, decided), ReadHeaderTimeout: 10 * time.Second}
+	s := newServer(stateDir, r, pv, decided)
+	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 
 	var decision string
 	select {
 	case decision = <-decided:
 	case <-ctx.Done():
-		err = ctx.Err()
+		// Ctrl+C: un'approvazione ancora in attesa non deve più essere scritta dopo la chiusura.
+		s.abort()
+		select {
+		case decision = <-decided: // la decisione era già consegnata
+		default:
+			err = ctx.Err()
+		}
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -634,6 +642,7 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, errDecided.Error(), http.StatusConflict)
 		return
 	}
+	s.failed = ""
 	ev, err := s.evidence(body.Target, body.BaseHTML, body.HeadHTML)
 	if errors.Is(err, errUnknownTarget) {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -795,7 +804,7 @@ func (s *server) decision(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	s.failed = ""
-	p := &pendingDecision{keys: keys, refs: refs, until: time.Now().Add(s.undoWindow)}
+	p := &pendingDecision{keys: keys, refs: refs, until: time.Now().Add(s.undoWindow), resolved: make(chan struct{})}
 	s.pending = p
 	time.AfterFunc(s.undoWindow, func() { s.confirm(p) })
 	w.WriteHeader(http.StatusNoContent)
@@ -810,11 +819,28 @@ func (s *server) confirm(p *pendingDecision) {
 		return
 	}
 	s.pending = nil
+	defer close(p.resolved) // dopo consegna o errore: chi aspetta l'esito lo legge
 	if err := s.deliver(p); err != nil {
 		s.failed = err.Error()
 		return
 	}
 	s.finish("approved")
+}
+
+// abort toglie l'approvazione in attesa quando il server si chiude.
+func (s *server) abort() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearPending()
+}
+
+// clearPending toglie la decisione in attesa e sblocca chi aspetta il suo esito. Il chiamante tiene s.mu.
+func (s *server) clearPending() {
+	if s.pending == nil {
+		return
+	}
+	close(s.pending.resolved)
+	s.pending = nil
 }
 
 // deliver scrive le approvazioni e la decisione; se una scrittura fallisce toglie quanto già scritto.
@@ -856,7 +882,18 @@ type decisionView struct {
 }
 
 // getDecision dice alla pagina com'è finita la decisione (GET /api/decision).
-func (s *server) getDecision(w http.ResponseWriter, _ *http.Request) {
+// Con una decisione in attesa la richiesta aspetta la sua fine (consegnata, fallita o annullata): la pagina la chiede
+// subito dopo la decisione, e il server può chiudersi solo dopo che le richieste in corso hanno risposto.
+func (s *server) getDecision(w http.ResponseWriter, req *http.Request) {
+	s.mu.Lock()
+	p := s.pending
+	s.mu.Unlock()
+	if p != nil {
+		select {
+		case <-p.resolved:
+		case <-req.Context().Done(): // la pagina se ne è andata: si risponde con lo stato del momento
+		}
+	}
 	s.mu.Lock()
 	v := decisionView{Done: s.done, Error: s.failed}
 	if s.pending != nil {
@@ -883,21 +920,22 @@ func (s *server) undo(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
-	s.pending = nil
+	s.clearPending()
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // revert toglie da disco e dal round le approvazioni date; serve a disfare una consegna fallita. Il chiamante tiene s.mu.
 func (s *server) revert(keys, refs []string) error {
-	if err := review.Revert(s.stateDir, keys, refs); err != nil {
-		return err
-	}
-	for j := range s.r.Changes {
+	err := review.Revert(s.stateDir, keys, refs)
+	for j := range s.r.Changes { // la memoria si pulisce anche se il disco no: la pagina non deve mostrare approvato ciò che non lo è
 		if slices.Contains(keys, s.r.Changes[j].Key) {
 			s.r.Changes[j].Approved = false
 		}
 	}
 	s.r.ApprovedRefs = slices.DeleteFunc(s.r.ApprovedRefs, func(ref string) bool { return slices.Contains(refs, ref) })
+	if err != nil {
+		return err
+	}
 	return s.refreshRules()
 }
 
@@ -920,6 +958,7 @@ func (s *server) editComment(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, errDecided.Error(), http.StatusConflict)
 		return
 	}
+	s.failed = ""
 	s.commentWrite(w, feedback.Edit(s.stateDir, req.PathValue("id"), text))
 }
 
@@ -931,6 +970,7 @@ func (s *server) deleteComment(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, errDecided.Error(), http.StatusConflict)
 		return
 	}
+	s.failed = ""
 	s.commentWrite(w, feedback.Remove(s.stateDir, req.PathValue("id")))
 }
 
@@ -944,6 +984,7 @@ func (s *server) restoreComment(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, errDecided.Error(), http.StatusConflict)
 		return
 	}
+	s.failed = ""
 	s.commentWrite(w, feedback.Restore(s.stateDir, req.PathValue("id")))
 }
 

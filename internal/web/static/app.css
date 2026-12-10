@@ -1038,6 +1038,8 @@ body.app {
   left: 14px;
 }
 
+.recap .frame > .frame-title + * { margin-top: 0; }
+
 .block { border-color: var(--muted); }
 .recap .block > .frame-title { color: var(--text); }
 
@@ -1089,10 +1091,21 @@ body.app {
   color: var(--muted);
 }
 
+.chip[data-changed="true"] {
+  border-color: var(--review);
+  color: var(--review);
+}
+
 .chip[data-done="true"] {
   border-color: var(--ok);
   color: var(--ok);
 }
+
+.recap .all-good > .frame-title { color: var(--ok); }
+.recap .all-good.not-reviewed { border-color: var(--review); }
+.recap .all-good.not-reviewed > .frame-title,
+.recap .all-good.not-reviewed > .all-good-mark,
+.recap .all-good.not-reviewed > .all-good-title { color: var(--review); }
 
 .all-good-summary {
   font-size: 13px;

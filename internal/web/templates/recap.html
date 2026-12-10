@@ -4,11 +4,11 @@
     <h1 class="recap-title">RECAP · ROUND {{.Round}}</h1>
     {{if not .CanApprove}}<p class="recap-sub">These are your comments. Click one to go back to where you wrote it.</p>{{end}}
     <p class="verdict-line {{.Verdict.Class}}"><span class="verdict-tag">VERDICT</span><span class="verdict-state">{{.Verdict.Label}}</span><span>{{.VerdictLine}}</span><span class="verdict-note">PROVISIONAL</span></p>
-    {{if .CanApprove}}<section class="frame all-good">
+    {{if .CanApprove}}<section class="frame all-good{{if not .AllReviewed}} not-reviewed{{end}}">
       <h2 class="frame-title">NO COMMENTS</h2>
-      <p class="all-good-mark" aria-hidden="true">✓</p>
-      <p class="all-good-title">ALL GOOD</p>
-      <p class="side-chips">{{range .Chips}}<span class="chip" data-done="{{.Done}}">{{.Label}} {{if .Done}}✓{{else}}—{{end}}</span>{{end}}</p>
+      <p class="all-good-mark" aria-hidden="true">{{if .AllReviewed}}✓{{else}}!{{end}}</p>
+      <p class="all-good-title">{{if .AllReviewed}}✓ ALL GOOD{{else}}NOT ALL REVIEWED{{end}}</p>
+      <p class="side-chips">{{range .Chips}}<span class="chip" data-done="{{.Done}}" data-changed="{{.Changed}}">{{.Label}} {{if .Done}}✓{{else if .Changed}}!{{else}}—{{end}}</span>{{end}}</p>
       {{with .Summary}}<p class="all-good-summary">{{.}}</p>{{end}}
       <button type="button" class="btn primary approve-round" data-action="decide" data-decision="approved"{{if .Pending}} disabled{{end}}>APPROVE ROUND</button>
       <p class="all-good-undo">closes the round · you can undo for {{.UndoSeconds}} seconds</p>

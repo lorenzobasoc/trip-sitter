@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -984,8 +986,14 @@ func waitDecision(t *testing.T, h http.Handler) decisionView {
 // waitDecisionNow legge lo stato della decisione adesso.
 func waitDecisionNow(t *testing.T, h http.Handler) decisionView {
 	t.Helper()
+	// Richiesta con il contesto già chiuso: la GET risponde subito con lo stato, senza aspettare la consegna.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/decision", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
 	var st decisionView
-	if err := json.Unmarshal(do(t, h, http.MethodGet, "/api/decision", "").Body.Bytes(), &st); err != nil {
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
 	return st
@@ -1086,5 +1094,95 @@ func TestAcceptRuleHidesSuggestion(t *testing.T) {
 	}
 	if body := do(t, h, http.MethodGet, "/recap", "").Body.String(); strings.Contains(body, "/*/last_seen") || strings.Contains(body, "PROPOSED RULES") {
 		t.Fatal("dopo Accetta la regola è ancora nel Recap")
+	}
+}
+
+// La pagina chiede l'esito subito dopo la decisione e aspetta: anche se Serve ha già chiuso il server
+// alla decisione, la richiesta in corso riceve l'esito. Qui il server è vero, e Shutdown parte alla decisione.
+func TestApprovalConfirmationReachesPage(t *testing.T) {
+	s, _, _, decided := decisionServer(t, 200*time.Millisecond)
+	srv := &http.Server{Handler: s.routes()}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve(ln) }()
+	go func() {
+		<-decided // come Serve: alla decisione il server si chiude
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+	base := "http://" + ln.Addr().String()
+	res, err := http.Post(base+"/api/decision", "application/json", strings.NewReader(`{"round":1,"decision":"approved","approve_unseen":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("approved = %d", res.StatusCode)
+	}
+	res, err = http.Get(base + "/api/decision")
+	if err != nil {
+		t.Fatalf("GET dopo la decisione: %v", err)
+	}
+	defer res.Body.Close()
+	var st decisionView
+	if err := json.NewDecoder(res.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Done || st.Error != "" || st.Pending {
+		t.Fatalf("esito = %+v, atteso consegnata", st)
+	}
+}
+
+// Ctrl+C con una approvazione in attesa: il timer non scrive più niente dopo abort.
+func TestAbortCancelsPendingApproval(t *testing.T) {
+	s, r, stateDir, decided := decisionServer(t, 20*time.Millisecond)
+	h := s.routes()
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approved = %d: %s", rec.Code, rec.Body.String())
+	}
+	s.abort()
+	select {
+	case got := <-decided:
+		t.Fatalf("abort non ha fermato la decisione: %q", got)
+	case <-time.After(80 * time.Millisecond):
+	}
+	if apps, _ := review.Approvals(stateDir); len(apps) != 0 || r.Changes[0].Approved {
+		t.Fatalf("approvazioni scritte dopo l'abort: %+v", apps)
+	}
+	if latest, _ := review.Latest(stateDir); latest != nil {
+		t.Fatalf("decisione salvata dopo l'abort: %q", latest.Decision)
+	}
+}
+
+// Una modifica dei commenti cancella l'errore di consegna: il round va avanti.
+func TestCommentWriteClearsFailure(t *testing.T) {
+	s, _, _, _ := decisionServer(t, time.Hour)
+	h := s.routes()
+	s.failed = "mkdir: boom" // lasciato da una consegna fallita
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"change","ref":"k1"},"text":"x"}`); rec.Code != http.StatusOK {
+		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
+	}
+	if st := waitDecisionNow(t, h); st.Error != "" {
+		t.Fatalf("l'errore resta dopo un commento: %+v", st)
+	}
+}
+
+// Se il disco non si lascia pulire, lo stato in memoria si pulisce comunque e l'errore torna.
+func TestRevertKeepsMemoryWhenDiskFails(t *testing.T) {
+	s, r, stateDir, _ := decisionServer(t, time.Hour)
+	r.Changes[0].Approved = true
+	r.ApprovedRefs = []string{"ref1"}
+	// approved.json è una cartella: review.Revert non riesce a leggerlo.
+	if err := os.Mkdir(filepath.Join(stateDir, "approved.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.revert([]string{"k1"}, []string{"ref1"}); err == nil {
+		t.Fatal("revert senza errore con il disco rotto")
+	}
+	if r.Changes[0].Approved || len(r.ApprovedRefs) != 0 {
+		t.Fatalf("stato in memoria non pulito: approved=%v refs=%v", r.Changes[0].Approved, r.ApprovedRefs)
 	}
 }

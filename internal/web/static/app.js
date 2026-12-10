@@ -96,37 +96,41 @@ function toast(title, detail, label, onAction, tone = "ok") {
   return el;
 }
 
-// showDecided mostra l'approvazione con UNDO e poi segue l'esito: il server la consegna solo a finestra chiusa.
+// showDecided mostra l'approvazione con UNDO; poi chiede l'esito, che il server dà alla fine della finestra.
 function showDecided(seconds) {
   const round = document.querySelector(".recap").dataset.round;
   const el = toast(`✓ Round ${round} approved`, `The agent gets the decision in ${seconds} seconds.`, "UNDO APPROVAL", undoDecision);
-  followDecision(el, seconds * 1000);
+  followDecision(el);
 }
 
-// decisionState legge lo stato della decisione; null se la richiesta non riesce (il banner dice perché).
-async function decisionState() {
-  const res = await send("GET", "/api/decision");
-  if (!(await check(res))) return null;
-  return res.json();
+// followDecision chiede l'esito subito: la richiesta resta aperta fino alla consegna, all'errore o all'annullamento.
+// "The agent has the decision" solo se è stata consegnata; se la richiesta non arriva il server non c'è più.
+async function followDecision(el) {
+  let res;
+  try {
+    res = await fetch("/api/decision");
+  } catch {
+    lost();
+    return;
+  }
+  if (!res.ok) {
+    lost();
+    return;
+  }
+  const st = await res.json();
+  if (st.error) {
+    failed("approved", st.error);
+  } else if (st.done) {
+    el.querySelector(".toast-detail").textContent = "The agent has the decision.";
+    el.querySelector("button").disabled = true;
+  } else {
+    location.reload(); // annullata in un'altra scheda: la pagina torna com'era
+  }
 }
 
-// followDecision aspetta la fine della finestra e legge l'esito: "The agent has the decision" solo se è stata consegnata.
-function followDecision(el, ms) {
-  setTimeout(async () => {
-    const st = await decisionState();
-    if (st === null) {
-      failed("approved", "Could not read the decision.");
-    } else if (st.pending) {
-      followDecision(el, st.remaining_ms + 50);
-    } else if (st.error) {
-      failed("approved", st.error);
-    } else if (st.done) {
-      el.querySelector(".toast-detail").textContent = "The agent has the decision.";
-      el.querySelector("button").disabled = true;
-    } else {
-      location.reload(); // annullata in un'altra scheda: la pagina torna com'era
-    }
-  }, ms);
+// lost dice che il server non risponde più: niente RETRY, il terminale dice cosa fare.
+function lost() {
+  toast("! Connection to trip-sitter lost", "Check the terminal.", "", null, "error");
 }
 
 // failed mostra che la decisione non è arrivata all'agente; RETRY la rimanda, il round è ancora aperto.

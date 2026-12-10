@@ -1,12 +1,15 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/feedback"
+	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
 	"trip-sitter/internal/reviewer"
 	"trip-sitter/internal/rules"
@@ -105,7 +108,7 @@ func TestRecapNoCommentsOnePrimaryInsidePanel(t *testing.T) {
 	if n := strings.Count(body, `btn primary`); n != 1 {
 		t.Fatalf("bottoni primari = %d, atteso 1", n)
 	}
-	for _, want := range []string{"approve-round", "ALL GOOD", "closes the round · you can undo for 10 seconds"} {
+	for _, want := range []string{"approve-round", "NO COMMENTS", "closes the round · you can undo for 10 seconds"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("il riquadro ALL GOOD non contiene %q", want)
 		}
@@ -154,5 +157,38 @@ func TestCardFourLabelReady(t *testing.T) {
 	}
 	if got := (Card{N: 2, State: "ok"}).Label(); got != "✓ OK" {
 		t.Fatalf("card 02 ok = %q", got)
+	}
+}
+
+// Con modifiche ancora da guardare il riquadro non dice ALL GOOD, e un lato con modifiche non è ✓.
+func TestRecapNotAllReviewed(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Area.BE, r.Area.FE = true, true
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/recap", "").Body.String()
+	if strings.Contains(body, "ALL GOOD") || !strings.Contains(body, "NOT ALL REVIEWED") {
+		t.Fatal("con modifiche da guardare il Recap dice ALL GOOD")
+	}
+	if strings.Contains(body, "FRONTEND ✓") || !strings.Contains(body, "FRONTEND !") {
+		t.Fatal("il lato FRONTEND con modifiche è segnato come fatto")
+	}
+}
+
+// Tutto approvato e test verdi: il riquadro dice ✓ ALL GOOD.
+func TestRecapAllGoodWhenEverythingApproved(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Area.BE = true // il frontend resta "da vedere" finché le anteprime non ci sono (Task 6)
+	r.Changes[0].Intents = []string{"sconto-15"}
+	r.Head = []model.Response{{RequestID: "r001", Status: 200}}
+	ok := 0
+	r.Commands = []evidence.Command{{Command: "pytest -q", ExitCode: &ok, Stdout: "3 passed in 0.42s\n"}}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	for _, g := range []string{"A", "X"} {
+		if rec := do(t, h, http.MethodPost, "/api/approve", fmt.Sprintf(`{"group":%q,"round":1}`, g)); rec.Code != http.StatusNoContent {
+			t.Fatalf("approve %s = %d: %s", g, rec.Code, rec.Body.String())
+		}
+	}
+	body := do(t, h, http.MethodGet, "/recap", "").Body.String()
+	if !strings.Contains(body, "✓ ALL GOOD") || strings.Contains(body, "NOT ALL REVIEWED") {
+		t.Fatal("tutto approvato e i test verdi, ma il Recap non dice ✓ ALL GOOD")
 	}
 }

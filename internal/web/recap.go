@@ -28,7 +28,8 @@ type recapData struct {
 	Open          int        // commenti aperti: il conteggio di SEND BACK TO AGENT
 	KeepHref      string     // KEEP REVIEWING e SHOW: la prima pagina con modifiche
 	UndoSeconds   int        // finestra di annullamento, per il toast
-	Chips         []sideChip // senza commenti: BACKEND ✓ e FRONTEND — nel riquadro ALL GOOD
+	Chips         []sideChip // senza commenti: lo stato dei lati nel riquadro
+	AllReviewed   bool       // senza commenti: tutte le card sono ok e nessun revisore in errore, altrimenti NOT ALL REVIEWED
 	Summary       string     // senza commenti: "7 differences approved by you · 42/42 tests"
 	HasBackend    bool       // il lato ha modifiche: la sua riga vuota dice "no comments", non "no changes"
 	HasFrontend   bool
@@ -37,10 +38,11 @@ type recapData struct {
 	Failure       string // ultimo errore di consegna: la pagina lo mostra con RETRY
 }
 
-// sideChip è un lato nel riquadro ALL GOOD: Done quando ha modifiche e sono tutte approvate.
+// sideChip è un lato nel riquadro ALL GOOD: Done quando ha modifiche e sono tutte approvate,
+// Changed quando ne ha ma non ancora tutte approvate, nessuno dei due se non ha modifiche.
 type sideChip struct {
-	Label string
-	Done  bool
+	Label         string
+	Done, Changed bool
 }
 
 // commentRow è un commento nel Recap: dove è scritto, cosa dice, e la pagina dove tornare.
@@ -90,7 +92,12 @@ func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration) *reca
 	for _, g := range gs {
 		entries += len(g.Entries)
 	}
-	d.Chips = []sideChip{{"BACKEND", be && entries > 0 && d.Unseen == unseenCount{}}, {"FRONTEND", fe}}
+	backendChanged := be && entries > 0
+	d.Chips = []sideChip{
+		{Label: "BACKEND", Done: backendChanged && d.Unseen == unseenCount{}, Changed: backendChanged},
+		{Label: "FRONTEND", Changed: fe},
+	}
+	d.AllReviewed = recapCard(cards(r, open, 4)).State == "ok" && r.ReviewerError == ""
 	d.Summary = summaryOf(r, gs)
 	for _, c := range open {
 		row := commentRow{ID: c.ID, Where: whereOf(r, c), Text: c.Text, Href: commentHref(gs, c)}
