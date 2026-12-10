@@ -325,3 +325,57 @@ func TestAltHintOnFrontendPages(t *testing.T) {
 		}
 	}
 }
+
+// app.css (paletta e JetBrains Mono) serve solo alla pagina incorporata: la pagina intera resta com'era.
+func TestAppCSSOnlyInEmbed(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	if body := do(t, h, http.MethodGet, "/fe/Cart?scenario=pieno", "").Body.String(); strings.Contains(body, "/static/app.css") {
+		t.Error("la pagina /fe intera carica app.css")
+	}
+	if body := do(t, h, http.MethodGet, "/fe/Cart?embed=1&scenario=pieno", "").Body.String(); !strings.Contains(body, "/static/app.css") {
+		t.Error("l'embed non carica app.css")
+	}
+}
+
+// Senza voci frontend "REVIEW THE FIRST" porterebbe a una pagina vuota: il bottone è il passo successivo, e resta un solo primary.
+func TestComponentsPrimaryFollowsEntries(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	if body := do(t, h, http.MethodGet, "/frontend/components", "").Body.String(); !strings.Contains(body, "REVIEW THE FIRST") {
+		t.Fatal("con voci frontend manca REVIEW THE FIRST")
+	}
+
+	r.ByIntent["sconto-15"] = r.ByIntent["sconto-15"][:1] // solo il backend: nessuna voce frontend
+	writeFixture(t, stateDir, "Cart", "pieno")
+	h = Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/visual", `{"component":"Cart","scenario":"pieno","same":false}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d", rec.Code)
+	}
+	body := do(t, h, http.MethodGet, "/frontend/components", "").Body.String()
+	if strings.Contains(body, "REVIEW THE FIRST") || !strings.Contains(body, "NEXT · RECAP") {
+		t.Fatal("senza voci frontend il primo bottone deve andare al Recap")
+	}
+	if n := strings.Count(body, `btn primary`); n != 1 {
+		t.Fatalf("bottoni primary = %d, voluto 1", n)
+	}
+}
+
+// Il frontend è pronto per il confronto solo con una anteprima head viva; una base sola non basta.
+func TestPreviewsUpNeedsHeadURL(t *testing.T) {
+	cases := []struct {
+		name string
+		pv   Previews
+		want bool
+	}{
+		{"nessuna", nil, false},
+		{"entrambe vuote", Previews{"Cart": {"", ""}}, false},
+		{"solo base", Previews{"Cart": {"http://b", ""}}, false},
+		{"head viva", Previews{"Cart": {"", "http://h"}}, true},
+	}
+	for _, c := range cases {
+		if got := previewsUp(c.pv); got != c.want {
+			t.Errorf("%s: %v, voluto %v", c.name, got, c.want)
+		}
+	}
+}

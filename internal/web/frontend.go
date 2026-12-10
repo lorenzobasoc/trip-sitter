@@ -34,7 +34,7 @@ type feState struct {
 
 // frontendState legge lo stato del frontend; il chiamante tiene s.mu.
 func (s *server) frontendState() feState {
-	fs := feState{Previews: len(s.pv) > 0, Visual: s.visual, Scenarios: map[string][]string{}, NoScenarios: map[string]bool{}}
+	fs := feState{Previews: previewsUp(s.pv), Visual: s.visual, Scenarios: map[string][]string{}, NoScenarios: map[string]bool{}}
 	for _, c := range s.r.Components {
 		if scenarios, err := preview.LoadFixtures(s.stateDir, c); err == nil {
 			fs.Scenarios[c] = slices.Sorted(maps.Keys(scenarios))
@@ -42,6 +42,16 @@ func (s *server) frontendState() feState {
 		fs.NoScenarios[c] = !hasFixtures(s.stateDir, c)
 	}
 	return fs
+}
+
+// previewsUp dice se almeno un componente ha l'anteprima head viva: la sola base non fa un confronto.
+func previewsUp(pv Previews) bool {
+	for _, u := range pv {
+		if u[1] != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // hasFixtures dice se il componente ha almeno un fixtures/<componente>/*.json.
@@ -381,12 +391,17 @@ func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	// Lo stesso numero della card 03, così titolo e card non dicono due cose diverse.
-	n := frontendCount(s.r, sideGroups(all, s.r.FrontendDir, sideFrontend), fs)
+	fgs := sideGroups(all, s.r.FrontendDir, sideFrontend)
+	n := frontendCount(s.r, fgs, fs)
 	jobs := visualJobs(s.r, fs, s.pv)
 	s.mu.Unlock()
 	head := Heading{Title: "No frontend component to review", Subtitle: "Components the agent touched. Pick one to compare before and after.", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}}
 	if n > 0 {
 		head.Title = "You have " + counted(n, "frontend change") + " to review"
+	}
+	// Un solo primary per pagina: con voci da rivedere porta alla prima, altrimenti al passo successivo.
+	head.Primary = Action{Label: "NEXT · RECAP ▶", Href: "/recap"}
+	if n > 0 && hasEntries(fgs) {
 		head.Primary = Action{Label: "REVIEW THE FIRST ▶", Href: "/frontend"}
 	}
 	s.page(w, "Frontend", 3, head, pageBody{Components: cp, Visual: jobs, Prompt: altHint})

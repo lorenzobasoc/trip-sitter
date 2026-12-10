@@ -69,8 +69,8 @@ async function compare(job) {
   let same = null;
   if (base && head) {
     const [b, h] = [await settled(base), await settled(head)];
-    // Un #root vuoto vuol dire che l'anteprima non ha reso: non è un confronto, e non diventa "identico".
-    if (b && h) same = b === h;
+    // Due #root vuoti non sono un confronto: nessun risultato. Se solo uno è vuoto, è diverso.
+    if (b || h) same = b === h;
   }
   base?.remove();
   head?.remove();

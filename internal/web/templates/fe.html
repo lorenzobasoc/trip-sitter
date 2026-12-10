@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>trip-sitter · {{.Component}} · round {{.Round}}</title>
 <link rel="stylesheet" href="/static/style.css">
-<link rel="stylesheet" href="/static/app.css">
+{{if .Embed}}<link rel="stylesheet" href="/static/app.css">{{end}}
 </head>
 <body class="fe-page{{if .Embed}} embed{{end}}{{if not .Base}} single{{end}}" data-component="{{.Component}}" data-scenario="{{.Scenario}}" data-intent="{{.Intent}}">
 {{if not .Embed}}<header class="top">

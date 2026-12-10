@@ -1417,7 +1417,7 @@ body.app {
 .compare-title .caret { color: var(--accent); }
 .compare-block[data-state="changed"] .caret, .compare[data-state="changed"] .caret { color: var(--changed); }
 .compare-sub { color: var(--muted); font-size: 12px; }
-.scenarios { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+.scenarios { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; align-items: center; }
 .scenario-tab {
   padding: 7px 12px;
   border: 1px solid var(--line);

@@ -562,6 +562,8 @@ dialog .dlg-actions { display: flex; gap: 10px; justify-content: flex-end; margi
 .fe-page.embed .fe-label { display: inline-block; margin: 0; padding: 4px 8px; letter-spacing: .08em; }
 .fe-page.embed #base-label { color: var(--muted); border: 1px solid var(--line); }
 .fe-page.embed #head-label { color: var(--changed); border: 1px solid var(--changed); }
+.fe-page.embed { --ink: #8be9a0; --bone: #040905; --slate: #4f9a66; --ash: #1b4a2b; --rubric: #6fd3ff; }
+.fe-page.embed #rail button { font-size: 12px; color: #040905; }
 .fe-page.single .fe-body {
   grid-template-columns: minmax(0, 1fr) 320px;
   grid-template-rows: auto minmax(0, 1fr) auto;
