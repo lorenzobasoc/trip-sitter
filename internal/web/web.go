@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,7 +38,7 @@ const addr = "127.0.0.1:18100"
 // Previews: componente → [URL base, URL head] dell'anteprima.
 type Previews map[string][2]string
 
-//go:embed templates/index.html templates/fe.html
+//go:embed templates/index.html templates/fe.html templates/shell.html templates/page.html
 var templatesFS embed.FS
 
 //go:embed static
@@ -46,6 +47,7 @@ var staticFS embed.FS
 var (
 	indexTmpl = template.Must(template.New("index.html").Funcs(template.FuncMap{"valueLines": valueLines}).ParseFS(templatesFS, "templates/index.html"))
 	feTmpl    = template.Must(template.ParseFS(templatesFS, "templates/fe.html"))
+	shellTmpl = template.Must(template.ParseFS(templatesFS, "templates/shell.html", "templates/page.html")).Lookup("shell")
 )
 
 var errUnknownTarget = errors.New("unknown target")
@@ -87,7 +89,14 @@ type server struct {
 func Handler(stateDir string, r *review.Round, pv Previews, decided chan<- string) http.Handler {
 	s := &server{stateDir: stateDir, r: r, pv: pv, decided: decided}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.index)
+	mux.HandleFunc("GET /{$}", s.root)
+	mux.HandleFunc("GET /legacy", s.index) // ponytail: vecchia pagina, rimossa al Task 9
+	mux.HandleFunc("GET /tests", s.tests)
+	mux.HandleFunc("GET /backend", s.backend)
+	mux.HandleFunc("GET /backend/map", s.backendMap)
+	mux.HandleFunc("GET /frontend", s.frontend)
+	mux.HandleFunc("GET /frontend/components", s.frontendComponents)
+	mux.HandleFunc("GET /recap", s.recap)
 	mux.HandleFunc("GET /fe/{component}", s.fe)
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
 	mux.HandleFunc("POST /api/approve", s.approve)
@@ -161,6 +170,83 @@ type commandView struct {
 	Esito   string
 	Stdout  string
 	Stderr  string
+}
+
+// shellData è il contesto di ogni pagina della shell.
+type shellData struct {
+	Title, Project, Prompt string
+	Round                  int
+	Cards                  []Card
+	Head                   Heading
+}
+
+// page rende una pagina della shell; active è il numero (1-4) della card corrente.
+func (s *server) page(w http.ResponseWriter, title string, active int, head Heading) {
+	cs := cards(s.r, active)
+	if head.Primary.Label == "" {
+		head.Primary = nextAction(cs, active)
+	}
+	s.render(w, shellTmpl, shellData{
+		Title:   fmt.Sprintf("trip-sitter · %s · round %d", title, s.r.N),
+		Project: filepath.Base(filepath.Dir(s.stateDir)),
+		Round:   s.r.N,
+		Cards:   cs,
+		Head:    head,
+	})
+}
+
+// root va al primo lato con modifiche (backend prima); senza modifiche mostra il Recap.
+func (s *server) root(w http.ResponseWriter, req *http.Request) {
+	be, fe := sidesOf(s.r)
+	switch {
+	case be:
+		http.Redirect(w, req, "/backend", http.StatusFound)
+	case fe:
+		http.Redirect(w, req, "/frontend", http.StatusFound)
+	default:
+		s.recap(w, req)
+	}
+}
+
+func (s *server) tests(w http.ResponseWriter, _ *http.Request) {
+	s.page(w, "Tests", 1, Heading{Title: "Tests"})
+}
+
+func (s *server) backend(w http.ResponseWriter, req *http.Request) {
+	if !s.r.Area.BE {
+		http.NotFound(w, req)
+		return
+	}
+	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend", Active: true}, {Label: "Endpoint map", Href: "/backend/map"}}})
+}
+
+func (s *server) backendMap(w http.ResponseWriter, req *http.Request) {
+	if !s.r.Area.BE {
+		http.NotFound(w, req)
+		return
+	}
+	s.page(w, "Backend", 2, Heading{Title: "Backend", Tabs: []Tab{{Label: "Changes", Href: "/backend"}, {Label: "Endpoint map", Href: "/backend/map", Active: true}}})
+}
+
+func (s *server) frontend(w http.ResponseWriter, req *http.Request) {
+	if !s.r.Area.FE {
+		http.NotFound(w, req)
+		return
+	}
+	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend", Active: true}, {Label: "Components", Href: "/frontend/components"}}})
+}
+
+func (s *server) frontendComponents(w http.ResponseWriter, req *http.Request) {
+	if !s.r.Area.FE {
+		http.NotFound(w, req)
+		return
+	}
+	s.page(w, "Frontend", 3, Heading{Title: "Frontend", Tabs: []Tab{{Label: "Changes", Href: "/frontend"}, {Label: "Components", Href: "/frontend/components", Active: true}}})
+}
+
+// recap è segnaposto: l'unica decisione del round (APPROVE ROUND, SEND BACK) arriva col Task 5.
+func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
+	s.page(w, "Recap", 4, Heading{Title: "Recap", Primary: Action{Label: "APPROVE ROUND"}})
 }
 
 func (s *server) index(w http.ResponseWriter, req *http.Request) {

@@ -1,0 +1,12 @@
+{{define "page"}}<header class="heading">
+  <div class="heading-text">
+    <h1 class="title">{{.Head.Title}}</h1>
+    {{with .Head.Subtitle}}<p class="subtitle">{{.}}</p>{{end}}
+  </div>
+  <div class="actions">
+    {{if .Head.Secondary.Label}}<a class="btn" href="{{.Head.Secondary.Href}}">{{.Head.Secondary.Label}}</a>{{end}}
+    {{if .Head.Primary.Label}}{{if .Head.Primary.Href}}<a class="btn primary" href="{{.Head.Primary.Href}}">{{.Head.Primary.Label}}</a>{{else}}<button type="button" class="btn primary">{{.Head.Primary.Label}}</button>{{end}}{{end}}
+  </div>
+</header>
+{{with .Head.Tabs}}<nav class="subtabs" aria-label="Sections">{{range .}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
+{{end}}

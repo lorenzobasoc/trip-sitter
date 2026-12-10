@@ -44,7 +44,7 @@ func do(t *testing.T, h http.Handler, method, path, body string) *httptest.Respo
 
 func TestIndexSections(t *testing.T) {
 	r, stateDir := testRound(t)
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET / = %d", rec.Code)
 	}
@@ -58,7 +58,7 @@ func TestIndexSections(t *testing.T) {
 func TestIndexShowsCommands(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Commands = []evidence.Command{{Command: "pytest -q", Stdout: "3 passed"}}
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "")
 	for _, want := range []string{"pytest -q", "exit code not reported", "3 passed"} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("la sezione comandi non contiene %q", want)
@@ -87,7 +87,7 @@ func TestApproveShowsOnReload(t *testing.T) {
 	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
 	}
-	rec := do(t, h, http.MethodGet, "/", "")
+	rec := do(t, h, http.MethodGet, "/legacy", "")
 	if !strings.Contains(rec.Body.String(), "· approved") {
 		t.Fatalf("dopo l'approvazione la pagina non mostra il badge \"approved\"")
 	}
@@ -244,7 +244,7 @@ func verdictRound() *review.Round {
 
 func TestVerdictNotReady(t *testing.T) {
 	r, stateDir := verdictRound(), t.TempDir()
-	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "").Body.String()
 	for _, want := range []string{"Not ready", "1 unapproved high difference"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("la pagina non contiene %q", want)
@@ -258,7 +258,7 @@ func TestVerdictAfterApprove(t *testing.T) {
 	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
 	}
-	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	body := do(t, h, http.MethodGet, "/legacy", "").Body.String()
 	if strings.Contains(body, "Not ready") || !strings.Contains(body, "Ready for PR") {
 		t.Fatalf("dopo l'approvazione il verdetto non è \"Ready for PR\"")
 	}
@@ -266,7 +266,7 @@ func TestVerdictAfterApprove(t *testing.T) {
 
 func TestVerdictEmptyRound(t *testing.T) {
 	r := &review.Round{N: 1}
-	body := do(t, Handler(t.TempDir(), r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	body := do(t, Handler(t.TempDir(), r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "").Body.String()
 	if !strings.Contains(body, "Ready for PR") {
 		t.Fatalf("round vuoto: la pagina non contiene \"Ready for PR\"")
 	}
@@ -279,7 +279,7 @@ func testFinding() reviewer.Finding {
 func TestIndexFindings(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Findings = []reviewer.Finding{testFinding()}
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "")
 	for _, want := range []string{"app/pricing.py:12", "Reviewer · confirmed · Y1"} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("la sezione segnalazioni non contiene %q", want)
@@ -290,7 +290,7 @@ func TestIndexFindings(t *testing.T) {
 func TestIndexReviewerError(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.ReviewerError = "boom"
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "")
 	if !strings.Contains(rec.Body.String(), "Reviewer unavailable: boom") {
 		t.Fatalf("con ReviewerError la pagina non mostra \"Reviewer unavailable\"")
 	}
@@ -300,7 +300,7 @@ func TestIndexMissedBadge(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Changes = append(r.Changes, model.Change{Key: "k2", Endpoint: "POST /checkout", Kind: "changed", Path: "/tax", Relevance: "medium"})
 	r.Missed = []string{"k2"}
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "")
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "")
 	if !strings.Contains(rec.Body.String(), "not cited by the reviewer") {
 		t.Fatalf("la change non citata non ha il badge")
 	}
@@ -359,13 +359,13 @@ func TestAcceptRuleHidesSuggestion(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.SuggestedRules = []rules.Rule{{Endpoint: "GET /users", Path: "/*/last_seen", Action: "ignore"}}
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if body := do(t, h, http.MethodGet, "/", "").Body.String(); !strings.Contains(body, "/*/last_seen") {
+	if body := do(t, h, http.MethodGet, "/legacy", "").Body.String(); !strings.Contains(body, "/*/last_seen") {
 		t.Fatalf("la regola proposta non compare in pagina")
 	}
 	if rec := do(t, h, http.MethodPost, "/api/rules", `{"endpoint":"GET /users","path":"/*/last_seen"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("rules = %d: %s", rec.Code, rec.Body.String())
 	}
-	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	body := do(t, h, http.MethodGet, "/legacy", "").Body.String()
 	if strings.Contains(body, "/*/last_seen") || !strings.Contains(body, "No proposed rules.") {
 		t.Fatalf("dopo Accetta la regola è ancora in pagina")
 	}
@@ -378,7 +378,7 @@ func TestApproveMarksAllWithKey(t *testing.T) {
 	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
 	}
-	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	body := do(t, h, http.MethodGet, "/legacy", "").Body.String()
 	if strings.Contains(body, `data-state="open"`) {
 		t.Fatalf("dopo l'approvazione la change con Key k1 è ancora aperta")
 	}
@@ -391,7 +391,7 @@ func TestIndexGroupsByKey(t *testing.T) {
 	r, stateDir := testRound(t)
 	k1 := model.Change{Key: "k1", Endpoint: "POST /checkout", Kind: "calls", Relevance: "high"}
 	r.Changes = []model.Change{k1, k1, k1, {Key: "k2", Endpoint: "GET /users", Kind: "added", Path: "/x", Relevance: "low"}}
-	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "").Body.String()
 	if n := strings.Count(body, `data-kind="change"`); n != 2 {
 		t.Fatalf("righe delle differenze = %d, attese 2 (una per Key)", n)
 	}
@@ -407,7 +407,7 @@ func TestSummaryCountsKeys(t *testing.T) {
 	r, stateDir := testRound(t)
 	c := model.Change{Key: "k1", Endpoint: "POST /checkout", Kind: "changed", Path: "/total", Relevance: "high"}
 	r.Changes = []model.Change{c, c, c}
-	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "").Body.String()
 	if n := strings.Count(body, `data-kind="change"`); n != 1 {
 		t.Fatalf("la Key compare %d volte, attesa 1", n)
 	}
@@ -418,7 +418,7 @@ func TestIndexListsOpenComments(t *testing.T) {
 	r, stateDir := testRound(t)
 	h := Handler(stateDir, r, nil, make(chan string, 1))
 	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"change","ref":"k1"},"text":"Questa differenza non è voluta: correggila."}`)
-	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	body := do(t, h, http.MethodGet, "/legacy", "").Body.String()
 	for _, want := range []string{"Open comments", "correggila"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("la pagina non contiene %q", want)
@@ -434,7 +434,7 @@ func TestIndexElementCommentReadable(t *testing.T) {
 	if rec := do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|pieno|head|button.pay"},"text":"Keep the old label Paga"}`); rec.Code != http.StatusOK {
 		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
 	}
-	body := do(t, h, http.MethodGet, "/", "").Body.String()
+	body := do(t, h, http.MethodGet, "/legacy", "").Body.String()
 	if !strings.Contains(body, "Cart · pieno · head") || strings.Contains(body, "Cart|pieno|head") {
 		t.Fatalf("la lista dei commenti non mostra Cart · pieno · head")
 	}
@@ -453,7 +453,7 @@ func TestApproveSuggestsRuleInSameRound(t *testing.T) {
 	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
 	}
-	if body := do(t, h, http.MethodGet, "/", "").Body.String(); strings.Contains(body, "No proposed rules.") {
+	if body := do(t, h, http.MethodGet, "/legacy", "").Body.String(); strings.Contains(body, "No proposed rules.") {
 		t.Fatalf("dopo la seconda approvazione la regola non è proposta")
 	}
 }
@@ -462,7 +462,7 @@ func TestIndexCallsOnePerLine(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Changes = []model.Change{{Key: "k1", Endpoint: "GET /pay", Kind: "calls", Relevance: "high",
 		Head: `[{"method":"GET","url":"http://x/rate","status":200},{"method":"POST","url":"http://x/pay","status":0}]`}}
-	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "").Body.String()
 	for _, want := range []string{"GET http://x/rate · 200", "POST http://x/pay · no response"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("la pagina non contiene %q", want)
@@ -474,7 +474,7 @@ func TestIndexCallsStringArray(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Changes = []model.Change{{Key: "k1", Endpoint: "GET /pay", Kind: "calls", Relevance: "high",
 		Head: `["GET http://127.0.0.1:18999/rate","GET http://127.0.0.1:18999/rate"]`}}
-	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "").Body.String()
 	if !strings.Contains(body, "GET http://127.0.0.1:18999/rate\nGET http://127.0.0.1:18999/rate") {
 		t.Fatalf("le chiamate come stringhe non sono una per riga")
 	}
@@ -491,7 +491,7 @@ func TestStaticStyle(t *testing.T) {
 func TestIndexByIntent(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Changes[0].Intents = []string{"sconto-15"}
-	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "").Body.String()
 	for _, want := range []string{"Sconto 15%", `id="e-A1"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("la vista per intento non contiene %q", want)
@@ -505,7 +505,7 @@ func TestIndexBlockingView(t *testing.T) {
 		{Key: "k1", Endpoint: "POST /checkout", Kind: "changed", Path: "/total", Head: "85", Relevance: "high"},
 		{Key: "k2", Endpoint: "GET /users", Kind: "added", Path: "/x", Head: "77", Relevance: "low", Approved: true},
 	}
-	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/?view=blocking", "").Body.String()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy?view=blocking", "").Body.String()
 	if !strings.Contains(body, `id="e-Y1"`) || strings.Contains(body, `id="e-Y2"`) {
 		t.Fatalf("vista Blocking: attesa la change alta e non quella approvata")
 	}
@@ -513,7 +513,7 @@ func TestIndexBlockingView(t *testing.T) {
 
 func TestIndexSendBackDisabled(t *testing.T) {
 	r, stateDir := testRound(t)
-	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "").Body.String()
 	if !regexp.MustCompile(`<button[^>]*data-action="send-back"[^>]*disabled`).MatchString(body) {
 		t.Fatalf("con 0 commenti il bottone send-back non è disabilitato")
 	}
@@ -522,7 +522,7 @@ func TestIndexSendBackDisabled(t *testing.T) {
 func TestIndexCommandsCollapsed(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Commands = []evidence.Command{{Command: "pytest -q", Stdout: "3 passed"}}
-	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/", "").Body.String()
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/legacy", "").Body.String()
 	i := strings.Index(body, "3 passed")
 	if i < 0 || strings.LastIndex(body[:i], "<details") < strings.LastIndex(body[:i], "</details>") {
 		t.Fatalf("lo stdout del comando non è dentro un <details>")

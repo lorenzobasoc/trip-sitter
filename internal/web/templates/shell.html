@@ -1,0 +1,29 @@
+{{define "shell"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="app">
+<header class="bar">
+  <img class="logo" src="/static/logo.svg" alt="" width="60" height="46">
+  <span class="name">TRIP-SITTER</span>
+  <span class="ctx">{{.Project}} · round {{.Round}}</span>
+</header>
+<nav class="steps" aria-label="Review steps">
+{{range .Cards}}{{template "card" .}}
+{{end}}</nav>
+<main class="page">
+{{template "page" .}}
+</main>
+<footer class="prompt"><span class="prompt-line">&gt; {{.Prompt}}<span class="cursor" aria-hidden="true"></span></span></footer>
+</body>
+</html>{{end}}
+
+{{define "card"}}<a class="card" data-state="{{.State}}"{{with .Href}} href="{{.}}"{{else}} aria-disabled="true"{{end}}{{if .Active}} aria-current="step"{{end}}>
+  <span class="card-title">{{printf "%02d" .N}} {{.Title}}</span>
+  <span class="card-state">{{.Label}}</span>
+  <span class="card-big">{{.Big}}</span>
+</a>{{end}}

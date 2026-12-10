@@ -12,8 +12,8 @@
     <span class="brand">trip-sitter</span>
     <span class="round sc">Round {{.R.N}}</span>
     <nav class="tabs sc" aria-label="View">
-      <a href="/?view=intent"{{if eq .View "intent"}} aria-current="page"{{end}}>By intent</a>
-      <a href="/?view=blocking"{{if eq .View "blocking"}} aria-current="page"{{end}}>Blocking ({{.OpenCount}})</a>
+      <a href="/legacy?view=intent"{{if eq .View "intent"}} aria-current="page"{{end}}>By intent</a>
+      <a href="/legacy?view=blocking"{{if eq .View "blocking"}} aria-current="page"{{end}}>Blocking ({{.OpenCount}})</a>
     </nav>
     <span class="verdict sc {{.Verdict.Class}}"><span class="shape" aria-hidden="true"></span>{{.Verdict.Label}}</span>
     <span class="open-count sc">{{.OpenCount}} open</span>
