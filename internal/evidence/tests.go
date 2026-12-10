@@ -17,7 +17,10 @@ type TestRun struct {
 
 // cmdStart: il tool è un comando in posizione di comando (inizio, dopo && ; | o a capo), anche dietro npx,
 // pnpm, yarn, uv run, poetry run, python -m o un percorso.
-const cmdStart = `(?:^|&&|\|\||;|\||\n)\s*(?:(?:npx|pnpm(?:\s+exec)?|yarn|uv\s+run|poetry\s+run|python3?\s+-m)\s+)?(?:\S*/)?`
+const cmdStart = `(?:^|&&|\|\||;|\||\n|\()\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:npx|pnpm(?:\s+exec)?|yarn|uv\s+run|poetry\s+run|(?:\S*/)?python3?\s+-m)\s+)?(?:\S*/)?`
+
+// cmdEnd: dopo il nome del tool finisce la parola.
+const cmdEnd = `(?:[\s;|&)]|$)`
 
 var (
 	ansiRe       = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -29,11 +32,11 @@ var (
 		tool string
 		re   *regexp.Regexp
 	}{
-		{"pytest", regexp.MustCompile(cmdStart + `pytest(?:\s|$)`)},
-		{"vitest", regexp.MustCompile(cmdStart + `vitest(?:\s|$)`)},
-		{"jest", regexp.MustCompile(cmdStart + `jest(?:\s|$)`)},
-		{"tsc", regexp.MustCompile(cmdStart + `tsc(?:\s|$)`)},
-		{"vite build", regexp.MustCompile(cmdStart + `vite\s+build(?:\s|$)`)},
+		{"pytest", regexp.MustCompile(cmdStart + `pytest` + cmdEnd)},
+		{"vitest", regexp.MustCompile(cmdStart + `vitest` + cmdEnd)},
+		{"jest", regexp.MustCompile(cmdStart + `jest` + cmdEnd)},
+		{"tsc", regexp.MustCompile(cmdStart + `tsc` + cmdEnd)},
+		{"vite build", regexp.MustCompile(cmdStart + `vite\s+build` + cmdEnd)},
 	}
 )
 

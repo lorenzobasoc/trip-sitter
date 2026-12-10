@@ -121,6 +121,12 @@ func TestParseToolInCommandPosition(t *testing.T) {
 		{"uv run pytest", "1 passed", "pytest"},
 		{"npx vite build | tee build.log", "built in 1s", "vite build"},
 		{"set -e\npytest", "1 passed", "pytest"},
+		{"PYTHONPATH=. pytest", "1 passed", "pytest"},
+		{"CI=true npx jest", "Tests: 1 passed", "jest"},
+		{".venv/bin/python -m pytest", "1 passed", "pytest"},
+		{"pytest;echo done", "1 passed", "pytest"},
+		{"pytest|tail -5", "1 passed", "pytest"},
+		{"(cd backend && pytest)", "1 passed", "pytest"},
 	}
 	for _, c := range cases {
 		if got := one(t, c.command, c.stdout, ""); got.Tool != c.tool {
