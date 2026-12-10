@@ -36,7 +36,7 @@
     <section class="frame observed">
       <h2 class="frame-title">OBSERVED BEHAVIOR</h2>
       {{range .Behavior}}<article class="behavior" data-approved="{{.Approved}}">
-        <div class="behavior-top"><code class="behavior-name">{{.Name}}</code><span class="relevance">{{.Relevance}}{{if .Approved}} · APPROVED{{end}}</span></div>
+        <div class="behavior-top"><code class="behavior-name">{{.Name}}</code><span class="relevance">{{.Relevance}}{{if .Approved}} · APPROVED{{end}}{{if .Missed}} · not cited by the reviewer{{end}}</span></div>
         <div class="before-after">
           <div><p class="label">BEFORE</p>{{with .Before}}<pre class="before">{{.}}</pre>{{else}}<p class="absent">(absent)</p>{{end}}</div>
           <div><p class="label">AFTER</p>{{with .After}}<pre class="after">{{.}}</pre>{{else}}<p class="absent">(absent)</p>{{end}}</div>

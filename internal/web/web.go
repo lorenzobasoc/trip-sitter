@@ -86,13 +86,17 @@ type server struct {
 	decided  chan<- string
 	// undoWindow: per quanto un "approved" si può annullare prima di essere consegnato all'agente.
 	undoWindow time.Duration
-	mu         sync.Mutex // protegge done, pending e la scrittura della decisione
+	mu         sync.Mutex // protegge done, pending, failed e la scrittura della decisione
 	done       bool       // la decisione è stata consegnata: il round è chiuso
 	pending    *pendingDecision
+	failed     string // ultimo errore di consegna: il round resta aperto finché l'utente non riprova
 }
 
-// pendingDecision è un "approved" dentro la finestra di annullamento: keys e refs sono le voci che approve_unseen ha approvato.
-type pendingDecision struct{ keys, refs []string }
+// pendingDecision è un "approved" dentro la finestra di annullamento: keys e refs sono le voci aperte da approvare alla scadenza.
+type pendingDecision struct {
+	keys, refs []string
+	until      time.Time
+}
 
 // Handler serve le rotte della review. La decisione viene inviata su decided al più una volta.
 func Handler(stateDir string, r *review.Round, pv Previews, decided chan<- string) http.Handler {
@@ -121,6 +125,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/comments/{id}/restore", s.restoreComment)
 	mux.HandleFunc("POST /api/rules", s.acceptRule)
 	mux.HandleFunc("POST /api/decision", s.decision)
+	mux.HandleFunc("GET /api/decision", s.getDecision)
 	mux.HandleFunc("POST /api/decision/undo", s.undo)
 	return mux
 }
@@ -593,6 +598,10 @@ func (s *server) acceptRule(w http.ResponseWriter, req *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed() {
+		http.Error(w, errDecided.Error(), http.StatusConflict)
+		return
+	}
 	if err := rules.Add(s.stateDir, rules.Rule{Endpoint: body.Endpoint, Path: body.Path, Action: "ignore"}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -730,22 +739,28 @@ var errDecided = errors.New("decision already recorded")
 // closed dice se il round non accetta più approvazioni né commenti: c'è una decisione in attesa o consegnata. Il chiamante tiene s.mu.
 func (s *server) closed() bool { return s.done || s.pending != nil }
 
-// decision registra la decisione del round. "approved" resta annullabile per undoWindow, poi va all'agente;
-// "sent_back" non approva niente e va subito. approve_unseen approva le voci aperte che l'utente non ha guardato.
+// decision registra la decisione del round. "sent_back" non approva niente e va subito all'agente.
+// "approved" non scrive nulla: resta annullabile per undoWindow, poi confirm approva le voci e salva la decisione.
+// approve_unseen approva anche le voci aperte che l'utente non ha guardato.
 func (s *server) decision(w http.ResponseWriter, req *http.Request) {
 	var body struct {
+		Round         int    `json:"round"`
 		Decision      string `json:"decision"`
 		ApproveUnseen bool   `json:"approve_unseen"`
 	}
 	if !decodeBody(w, req, &body) {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if body.Round != s.r.N {
+		http.Error(w, fmt.Sprintf("round %d is not the current round %d", body.Round, s.r.N), http.StatusConflict)
+		return
+	}
 	if body.Decision != "approved" && body.Decision != "sent_back" {
 		http.Error(w, "invalid decision", http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed() {
 		http.Error(w, errDecided.Error(), http.StatusConflict)
 		return
@@ -774,31 +789,20 @@ func (s *server) decision(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "comments pending", http.StatusConflict)
 		return
 	}
-	gs := pageGroups(s.r, open)
-	keys, refs := openEntries(gs)
+	keys, refs := openEntries(pageGroups(s.r, open))
 	if len(keys)+len(refs) > 0 && !body.ApproveUnseen {
 		http.Error(w, "unseen changes", http.StatusConflict)
 		return
 	}
-	if err := s.approveEntries(keys, refs); err != nil {
-		_ = s.revert(keys, refs)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	s.r.Decision = "approved"
-	if err := review.Save(s.stateDir, s.r); err != nil {
-		s.r.Decision = ""
-		_ = s.revert(keys, refs)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	p := &pendingDecision{keys: keys, refs: refs}
+	s.failed = ""
+	p := &pendingDecision{keys: keys, refs: refs, until: time.Now().Add(s.undoWindow)}
 	s.pending = p
 	time.AfterFunc(s.undoWindow, func() { s.confirm(p) })
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// confirm consegna l'approvazione all'agente, se nel frattempo non è stata annullata.
+// confirm alla scadenza della finestra approva le voci e salva la decisione, se nel frattempo non è stata annullata.
+// Se una scrittura fallisce il round resta aperto: s.failed lo dice alla pagina e l'utente può riprovare.
 func (s *server) confirm(p *pendingDecision) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -806,7 +810,32 @@ func (s *server) confirm(p *pendingDecision) {
 		return
 	}
 	s.pending = nil
+	if err := s.deliver(p); err != nil {
+		s.failed = err.Error()
+		return
+	}
 	s.finish("approved")
+}
+
+// deliver scrive le approvazioni e la decisione; se una scrittura fallisce toglie quanto già scritto.
+func (s *server) deliver(p *pendingDecision) error {
+	if err := s.approveEntries(p.keys, p.refs); err != nil {
+		return s.rollback(p, err)
+	}
+	s.r.Decision = "approved"
+	if err := review.Save(s.stateDir, s.r); err != nil {
+		s.r.Decision = ""
+		return s.rollback(p, err)
+	}
+	return nil
+}
+
+// rollback toglie le approvazioni di p e restituisce l'errore di partenza, con quello di annullamento se anche questo fallisce.
+func (s *server) rollback(p *pendingDecision, err error) error {
+	if rerr := s.revert(p.keys, p.refs); rerr != nil {
+		return fmt.Errorf("%w (annullamento: %v)", err, rerr)
+	}
+	return err
 }
 
 // finish chiude il round e consegna la decisione a Serve; il canale è bufferizzato, senza lettore la decisione si perde senza bloccare. Il chiamante tiene s.mu.
@@ -818,8 +847,32 @@ func (s *server) finish(decision string) {
 	}
 }
 
-// undo annulla un "approved" entro la finestra: toglie la decisione e le approvazioni fatte da approve_unseen.
-func (s *server) undo(w http.ResponseWriter, _ *http.Request) {
+// decisionView è lo stato della decisione per la pagina: in attesa (con i secondi che restano), consegnata, o fallita.
+type decisionView struct {
+	Pending     bool   `json:"pending"`
+	RemainingMS int64  `json:"remaining_ms"`
+	Done        bool   `json:"done"`
+	Error       string `json:"error,omitempty"`
+}
+
+// getDecision dice alla pagina com'è finita la decisione (GET /api/decision).
+func (s *server) getDecision(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	v := decisionView{Done: s.done, Error: s.failed}
+	if s.pending != nil {
+		v.Pending = true
+		v.RemainingMS = max(0, time.Until(s.pending.until).Milliseconds())
+	}
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// undo annulla un "approved" entro la finestra: nulla è stato ancora scritto, basta togliere la decisione in attesa.
+func (s *server) undo(w http.ResponseWriter, req *http.Request) {
+	if !requireJSON(w, req) {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pending == nil {
@@ -830,21 +883,11 @@ func (s *server) undo(w http.ResponseWriter, _ *http.Request) {
 		}
 		return
 	}
-	s.r.Decision = ""
-	if err := review.Save(s.stateDir, s.r); err != nil {
-		s.r.Decision = "approved"
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := s.revert(s.pending.keys, s.pending.refs); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 	s.pending = nil
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// revert toglie da disco e dal round le approvazioni date; il chiamante tiene s.mu.
+// revert toglie da disco e dal round le approvazioni date; serve a disfare una consegna fallita. Il chiamante tiene s.mu.
 func (s *server) revert(keys, refs []string) error {
 	if err := review.Revert(s.stateDir, keys, refs); err != nil {
 		return err
@@ -892,6 +935,9 @@ func (s *server) deleteComment(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *server) restoreComment(w http.ResponseWriter, req *http.Request) {
+	if !requireJSON(w, req) {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed() {
@@ -944,11 +990,19 @@ func (s *server) render(w http.ResponseWriter, t *template.Template, data any) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-// decodeBody legge il JSON della richiesta; in caso di errore risponde 400 (415 se il Content-Type non è JSON) e restituisce false.
+// requireJSON risponde 415 se il Content-Type non è application/json e restituisce false.
 // Un form text/plain da un'altra pagina non può inviare application/json senza preflight: così non passa.
-func decodeBody(w http.ResponseWriter, req *http.Request, v any) bool {
+func requireJSON(w http.ResponseWriter, req *http.Request) bool {
 	if mt, _, _ := mime.ParseMediaType(req.Header.Get("Content-Type")); mt != "application/json" {
 		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		return false
+	}
+	return true
+}
+
+// decodeBody legge il JSON della richiesta; in caso di errore risponde 400 (415 se il Content-Type non è JSON) e restituisce false.
+func decodeBody(w http.ResponseWriter, req *http.Request, v any) bool {
+	if !requireJSON(w, req) {
 		return false
 	}
 	if err := json.NewDecoder(req.Body).Decode(v); err != nil {

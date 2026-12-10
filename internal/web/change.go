@@ -49,6 +49,7 @@ type noteView struct{ Label, Text string }
 type behaviorView struct {
 	Name, Relevance, Before, After string
 	Approved                       bool
+	Missed                         bool // il revisore non cita questa change
 	Notes                          []noteView
 }
 
@@ -224,6 +225,7 @@ func behaviorOf(e entry, open []feedback.Comment) behaviorView {
 		Before:    valueLines(c.Kind, c.Base),
 		After:     valueLines(c.Kind, c.Head),
 		Approved:  e.State == "approved",
+		Missed:    c.Missed,
 		Notes:     notesFor(open, "change", e.Ref),
 	}
 }

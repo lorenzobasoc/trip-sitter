@@ -14,18 +14,22 @@ import (
 
 // recapData è il corpo della pagina Recap: l'unica decisione del round.
 type recapData struct {
-	Round       int
-	Verdict     verdictView
-	VerdictLine string // commenti da inviare, poi le ragioni del verdetto
-	Backend     []commentRow
-	Frontend    []commentRow
-	Rules       []rules.Rule // regole proposte: ACCEPT o NOT NOW
-	Unseen      unseenCount
-	Payload     string // feedback.Format dei commenti aperti: quello che riceve l'agente
-	CanApprove  bool   // nessun commento aperto: la decisione è APPROVE ROUND
-	Open        int    // commenti aperti: il conteggio di SEND BACK TO AGENT
-	KeepHref    string // KEEP REVIEWING e SHOW: la prima pagina con modifiche
-	UndoSeconds int    // finestra di annullamento, per il toast
+	Round         int
+	Verdict       verdictView
+	VerdictLine   string // commenti da inviare, poi le ragioni del verdetto
+	Backend       []commentRow
+	Frontend      []commentRow
+	ReviewerError string       // il revisore non ha risposto: il giro va avanti, ma senza le sue segnalazioni
+	Rules         []rules.Rule // regole proposte: ACCEPT o NOT NOW
+	Unseen        unseenCount
+	Payload       string // feedback.Format dei commenti aperti: quello che riceve l'agente
+	CanApprove    bool   // nessun commento aperto: la decisione è APPROVE ROUND
+	Open          int    // commenti aperti: il conteggio di SEND BACK TO AGENT
+	KeepHref      string // KEEP REVIEWING e SHOW: la prima pagina con modifiche
+	UndoSeconds   int    // finestra di annullamento, per il toast
+	Pending       bool   // approvazione in attesa della fine della finestra: il toast dell'UNDO riparte da UndoLeft
+	UndoLeft      int    // secondi che restano per annullare
+	Failure       string // ultimo errore di consegna: la pagina lo mostra con RETRY
 }
 
 // commentRow è un commento nel Recap: dove è scritto, cosa dice, e la pagina dove tornare.
@@ -44,6 +48,11 @@ func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	rd := recapOf(s.r, open, s.undoWindow)
+	rd.Failure = s.failed
+	if s.pending != nil {
+		rd.Pending = true
+		rd.UndoLeft = max(0, int(time.Until(s.pending.until)/time.Second))
+	}
 	s.mu.Unlock()
 	s.page(w, "Recap", 4, Heading{}, pageBody{Recap: rd})
 }
@@ -52,15 +61,16 @@ func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
 func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration) *recapData {
 	gs := pageGroups(r, open)
 	d := &recapData{
-		Round:       r.N,
-		Verdict:     verdictOf(r),
-		Rules:       r.SuggestedRules,
-		Unseen:      unseenOf(gs),
-		Payload:     feedback.Format(open),
-		CanApprove:  len(open) == 0,
-		Open:        len(open),
-		KeepHref:    keepHref(r),
-		UndoSeconds: int(undo / time.Second),
+		Round:         r.N,
+		Verdict:       verdictOf(r),
+		ReviewerError: r.ReviewerError,
+		Rules:         r.SuggestedRules,
+		Unseen:        unseenOf(gs),
+		Payload:       feedback.Format(open),
+		CanApprove:    len(open) == 0,
+		Open:          len(open),
+		KeepHref:      keepHref(r),
+		UndoSeconds:   int(undo / time.Second),
 	}
 	d.VerdictLine = verdictLine(d.Verdict, len(open))
 	for _, c := range open {

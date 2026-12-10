@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -91,17 +92,17 @@ func TestDecision(t *testing.T) {
 	decided := make(chan string, 1)
 	h := Handler(stateDir, r, nil, decided)
 
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"maybe"}`); rec.Code != http.StatusBadRequest {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"maybe"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("decisione sconosciuta = %d, atteso 400", rec.Code)
 	}
 	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "x"})
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("decision = %d: %s", rec.Code, rec.Body.String())
 	}
 	if got := <-decided; got != "sent_back" {
 		t.Fatalf("canale = %q, atteso sent_back", got)
 	}
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"approved"}`); rec.Code != http.StatusConflict {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("seconda decisione = %d, atteso 409", rec.Code)
 	}
 	latest, err := review.Latest(stateDir)
@@ -674,7 +675,7 @@ func decisionServer(t *testing.T, window time.Duration) (*server, *review.Round,
 func TestDecisionApprovedWithOpenComments409(t *testing.T) {
 	r, stateDir := testRound(t)
 	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "x"})
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/decision", `{"decision":"approved","approve_unseen":true}`)
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "comments pending") {
 		t.Fatalf("approved con commenti = %d %q", rec.Code, rec.Body.String())
 	}
@@ -682,7 +683,7 @@ func TestDecisionApprovedWithOpenComments409(t *testing.T) {
 
 func TestDecisionSentBackWithoutComments409(t *testing.T) {
 	r, stateDir := testRound(t)
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/decision", `{"decision":"sent_back"}`)
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/decision", `{"round":1,"decision":"sent_back"}`)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "no comments") {
 		t.Fatalf("sent_back senza commenti = %d %q", rec.Code, rec.Body.String())
 	}
@@ -692,10 +693,10 @@ func TestDecisionTwice409(t *testing.T) {
 	r, stateDir := testRound(t)
 	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "x"})
 	h := Handler(stateDir, r, nil, make(chan string, 2))
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("sent_back = %d", rec.Code)
 	}
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"approved"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "decision already recorded") {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "decision already recorded") {
 		t.Fatalf("seconda decisione = %d %q", rec.Code, rec.Body.String())
 	}
 }
@@ -703,10 +704,10 @@ func TestDecisionTwice409(t *testing.T) {
 func TestDecisionDoubleClickRecordsOnce(t *testing.T) {
 	s, _, _, decided := decisionServer(t, 20*time.Millisecond)
 	h := s.routes()
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("primo click = %d: %s", rec.Code, rec.Body.String())
 	}
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusConflict {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusConflict {
 		t.Fatalf("secondo click = %d, atteso 409", rec.Code)
 	}
 	if got := <-decided; got != "approved" {
@@ -721,7 +722,7 @@ func TestDecisionDoubleClickRecordsOnce(t *testing.T) {
 
 func TestDecisionUnseenNeedsConfirm(t *testing.T) {
 	r, stateDir := testRound(t)
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/decision", `{"decision":"approved"}`)
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/decision", `{"round":1,"decision":"approved"}`)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "unseen changes") {
 		t.Fatalf("approved senza conferma = %d %q", rec.Code, rec.Body.String())
 	}
@@ -731,9 +732,13 @@ func TestDecisionUnseenNeedsConfirm(t *testing.T) {
 }
 
 func TestDecisionApproveUnseenApprovesAll(t *testing.T) {
-	s, r, stateDir, _ := decisionServer(t, time.Hour)
-	if rec := do(t, s.routes(), http.MethodPost, "/api/decision", `{"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+	s, r, stateDir, decided := decisionServer(t, 20*time.Millisecond)
+	h := s.routes()
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approved = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := waitDecided(t, decided); got != "approved" {
+		t.Fatalf("canale = %q", got)
 	}
 	for _, g := range pageGroups(r, nil) {
 		for _, e := range g.Entries {
@@ -750,7 +755,7 @@ func TestDecisionApproveUnseenApprovesAll(t *testing.T) {
 func TestSentBackApprovesNothing(t *testing.T) {
 	r, stateDir := testRound(t)
 	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "x"})
-	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/decision", `{"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/decision", `{"round":1,"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("sent_back = %d", rec.Code)
 	}
 	if apps, _ := review.Approvals(stateDir); len(apps) != 0 || r.Changes[0].Approved {
@@ -762,13 +767,13 @@ func TestUndoWithinWindow(t *testing.T) {
 	s, r, stateDir, decided := decisionServer(t, time.Hour)
 	h := s.routes()
 	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "x"})
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusConflict {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusConflict {
 		t.Fatalf("approved con commento aperto = %d, atteso 409", rec.Code)
 	}
 	if err := feedback.Remove(stateDir, "c001"); err != nil {
 		t.Fatal(err)
 	}
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approved = %d: %s", rec.Code, rec.Body.String())
 	}
 	if rec := do(t, h, http.MethodPost, "/api/decision/undo", ""); rec.Code != http.StatusNoContent {
@@ -781,7 +786,7 @@ func TestUndoWithinWindow(t *testing.T) {
 		t.Fatal("undo non ha tolto la decisione salvata")
 	}
 	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "y"})
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("dopo undo la decisione non si può ripetere: %d", rec.Code)
 	}
 	if got := <-decided; got != "sent_back" {
@@ -792,7 +797,7 @@ func TestUndoWithinWindow(t *testing.T) {
 func TestUndoAfterWindow409(t *testing.T) {
 	s, _, _, decided := decisionServer(t, 20*time.Millisecond)
 	h := s.routes()
-	if rec := do(t, h, http.MethodPost, "/api/decision", `{"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approved = %d", rec.Code)
 	}
 	select {
@@ -808,19 +813,278 @@ func TestUndoAfterWindow409(t *testing.T) {
 	}
 }
 
-func TestDecisionSaveFailureRollsBackApprovals(t *testing.T) {
-	s, r, stateDir, _ := decisionServer(t, time.Hour)
+// Una scrittura che fallisce alla scadenza lascia il round aperto: nulla resta approvato, la pagina lo dice e l'utente può riprovare.
+func TestConfirmFailureKeepsRoundOpen(t *testing.T) {
+	s, r, stateDir, decided := decisionServer(t, 20*time.Millisecond)
+	h := s.routes()
 	// rounds è un file: review.Save non riesce a crearlo, quindi la decisione non si salva.
 	if err := os.WriteFile(filepath.Join(stateDir, "rounds"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if rec := do(t, s.routes(), http.MethodPost, "/api/decision", `{"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusInternalServerError {
-		t.Fatalf("approved con salvataggio rotto = %d, atteso 500", rec.Code)
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approved = %d: %s", rec.Code, rec.Body.String())
+	}
+	st := waitDecision(t, h)
+	if st.Pending || st.Done || st.Error == "" {
+		t.Fatalf("dopo il fallimento: %+v", st)
+	}
+	if body := do(t, h, http.MethodGet, "/recap", "").Body.String(); strings.Contains(body, `data-error=""`) {
+		t.Fatal("la pagina non mostra l'errore di consegna")
+	}
+	select {
+	case got := <-decided:
+		t.Fatalf("la decisione %q è partita nonostante il fallimento", got)
+	default:
 	}
 	if apps, _ := review.Approvals(stateDir); len(apps) != 0 || r.Changes[0].Approved || len(r.ApprovedRefs) != 0 {
 		t.Fatalf("approvazioni rimaste dopo il fallimento: %+v, refs %v", apps, r.ApprovedRefs)
 	}
 	if r.Decision != "" {
 		t.Fatalf("Decision = %q dopo il fallimento", r.Decision)
+	}
+	// Il round è ancora aperto: un nuovo tentativo riuscito consegna e cancella l'errore.
+	if err := os.Remove(filepath.Join(stateDir, "rounds")); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("nuovo tentativo = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := waitDecided(t, decided); got != "approved" {
+		t.Fatalf("canale = %q", got)
+	}
+}
+
+// Nulla viene scritto prima della scadenza: approve_unseen decide, ma il disco cambia solo alla conferma.
+func TestDecisionWritesNothingBeforeWindow(t *testing.T) {
+	s, r, stateDir, _ := decisionServer(t, time.Hour)
+	if rec := do(t, s.routes(), http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approved = %d: %s", rec.Code, rec.Body.String())
+	}
+	if apps, _ := review.Approvals(stateDir); len(apps) != 0 {
+		t.Fatalf("approvazioni scritte prima della scadenza: %+v", apps)
+	}
+	if latest, _ := review.Latest(stateDir); latest != nil {
+		t.Fatalf("round salvato prima della scadenza: decisione %q", latest.Decision)
+	}
+	if r.Changes[0].Approved {
+		t.Fatal("la change risulta approvata prima della scadenza")
+	}
+}
+
+// Un click da una pagina vecchia (round non più corrente) non approva né registra nulla.
+func TestDecisionStaleRoundIsRejected(t *testing.T) {
+	r, stateDir := testRound(t)
+	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "x"})
+	decided := make(chan string, 1)
+	h := Handler(stateDir, r, nil, decided)
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":2,"decision":"sent_back"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "round 2") {
+		t.Fatalf("sent_back di un round vecchio = %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":2,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusConflict {
+		t.Fatalf("approved di un round vecchio = %d, atteso 409", rec.Code)
+	}
+	select {
+	case got := <-decided:
+		t.Fatalf("il round vecchio ha registrato %q", got)
+	default:
+	}
+	if apps, _ := review.Approvals(stateDir); len(apps) != 0 {
+		t.Fatalf("approvazioni da un round vecchio: %+v", apps)
+	}
+}
+
+// Undo e restore arrivano solo da JavaScript: un form text/plain non passa.
+func TestUndoAndRestoreRequireJSON(t *testing.T) {
+	s, _, stateDir, _ := decisionServer(t, time.Hour)
+	h := s.routes()
+	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "x"})
+	for _, path := range []string{"/api/decision/undo", "/api/comments/c001/restore"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("x=1"))
+		req.Header.Set("Content-Type", "text/plain")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("POST %s con text/plain = %d, atteso 415", path, rec.Code)
+		}
+	}
+}
+
+// Dopo una decisione le regole non si accettano più, come gli altri scritti.
+func TestRulesBlockedAfterDecision(t *testing.T) {
+	r, stateDir := testRound(t)
+	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "x"})
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("sent_back = %d", rec.Code)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/rules", `{"endpoint":"GET /x","path":"/y"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("rules dopo la decisione = %d, atteso 409", rec.Code)
+	}
+}
+
+// GET /api/decision dice alla pagina se la decisione è in attesa, con i secondi che restano, e se è stata annullata.
+func TestDecisionStateReportsPending(t *testing.T) {
+	s, _, _, _ := decisionServer(t, time.Hour)
+	h := s.routes()
+	if st := waitDecisionNow(t, h); st.Pending || st.Done {
+		t.Fatalf("prima della decisione: %+v", st)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approved = %d", rec.Code)
+	}
+	if st := waitDecisionNow(t, h); !st.Pending || st.RemainingMS <= 0 {
+		t.Fatalf("in attesa: %+v", st)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/decision/undo", `{}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("undo = %d", rec.Code)
+	}
+	if st := waitDecisionNow(t, h); st.Pending || st.Done || st.Error != "" {
+		t.Fatalf("dopo l'annullamento: %+v", st)
+	}
+}
+
+// Ricaricando durante la finestra la pagina riprende il toast dell'UNDO con i secondi che restano.
+func TestRecapShowsPendingUndo(t *testing.T) {
+	s, _, _, _ := decisionServer(t, time.Minute)
+	h := s.routes()
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"approved","approve_unseen":true}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approved = %d", rec.Code)
+	}
+	body := do(t, h, http.MethodGet, "/recap", "").Body.String()
+	if !strings.Contains(body, `data-pending-seconds="59"`) || !strings.Contains(body, `data-round="1"`) {
+		t.Fatalf("il Recap non riprende la finestra in attesa")
+	}
+}
+
+// waitDecided aspetta la decisione consegnata a Serve.
+func waitDecided(t *testing.T, decided <-chan string) string {
+	t.Helper()
+	select {
+	case got := <-decided:
+		return got
+	case <-time.After(2 * time.Second):
+		t.Fatal("la decisione non è arrivata")
+	}
+	return ""
+}
+
+// waitDecision aspetta che la decisione in attesa finisca (consegnata o fallita) e restituisce lo stato.
+func waitDecision(t *testing.T, h http.Handler) decisionView {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		st := waitDecisionNow(t, h)
+		if !st.Pending || time.Now().After(deadline) {
+			return st
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// waitDecisionNow legge lo stato della decisione adesso.
+func waitDecisionNow(t *testing.T, h http.Handler) decisionView {
+	t.Helper()
+	var st decisionView
+	if err := json.Unmarshal(do(t, h, http.MethodGet, "/api/decision", "").Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// Un revisore non disponibile si dice nel Recap: il giro va avanti senza le sue segnalazioni.
+func TestRecapReviewerError(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.ReviewerError = "boom"
+	if body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/recap", "").Body.String(); !strings.Contains(body, "Reviewer unavailable: boom") {
+		t.Fatal("con ReviewerError il Recap non mostra \"Reviewer unavailable\"")
+	}
+}
+
+// Una change che il revisore non cita porta il badge sulla sua pagina.
+func TestChangePageMissedBadge(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Area.BE = true
+	r.Changes[0].Intents = []string{"sconto-15"}
+	r.Missed = []string{"k1"}
+	if body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/backend", "").Body.String(); !strings.Contains(body, "not cited by the reviewer") {
+		t.Fatal("la change non citata non ha il badge")
+	}
+}
+
+// calls con un oggetto per chiamata: una riga per chiamata, con l'esito.
+func TestChangePageCallsOnePerLine(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Area.BE = true
+	r.Changes[0].Kind = "calls"
+	r.Changes[0].Intents = []string{"sconto-15"}
+	r.Changes[0].Head = `[{"method":"GET","url":"http://x/rate","status":200},{"method":"POST","url":"http://x/pay","status":0}]`
+	body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/backend", "").Body.String()
+	for _, want := range []string{"GET http://x/rate · 200", "POST http://x/pay · no response"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("la pagina non contiene %q", want)
+		}
+	}
+}
+
+// calls come lista di stringhe, e queries: stessa resa, una riga per elemento.
+func TestChangePageStringListsOnePerLine(t *testing.T) {
+	for _, kind := range []string{"calls", "queries"} {
+		r, stateDir := testRound(t)
+		r.Area.BE = true
+		r.Changes[0].Kind = kind
+		r.Changes[0].Intents = []string{"sconto-15"}
+		r.Changes[0].Head = `["GET http://127.0.0.1:18999/rate","GET http://127.0.0.1:18999/rate"]`
+		body := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/backend", "").Body.String()
+		if !strings.Contains(body, "GET http://127.0.0.1:18999/rate\nGET http://127.0.0.1:18999/rate") {
+			t.Fatalf("%s: le stringhe non sono una per riga", kind)
+		}
+	}
+}
+
+// Approvare una Key segna tutte le sue occorrenze: il verdetto del Recap diventa "Ready for PR".
+func TestApproveMarksAllWithKey(t *testing.T) {
+	r, stateDir := verdictRound(), t.TempDir()
+	r.Changes = append(r.Changes, model.Change{Key: "k1", Endpoint: "POST /checkout", Kind: "changed", Path: "/total", Base: "90", Head: "85", Relevance: "high"})
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := do(t, h, http.MethodGet, "/recap", "").Body.String()
+	if strings.Contains(body, "Not ready") || !strings.Contains(body, "Ready for PR") {
+		t.Fatal("dopo l'approvazione di una Key condivisa il verdetto non è \"Ready for PR\"")
+	}
+}
+
+// La seconda approvazione, fatta dalla pagina, propone la regola nello stesso giro.
+func TestApproveSuggestsRuleInSameRound(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.N = 2
+	old := r.Changes[0]
+	old.Key = "k0"
+	if err := review.Approve(stateDir, old, 1); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body := do(t, h, http.MethodGet, "/recap", "").Body.String(); !strings.Contains(body, "PROPOSED RULES") {
+		t.Fatal("dopo la seconda approvazione la regola non è proposta")
+	}
+}
+
+// Accettata una regola, sparisce dal Recap.
+func TestAcceptRuleHidesSuggestion(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.SuggestedRules = []rules.Rule{{Endpoint: "GET /users", Path: "/*/last_seen", Action: "ignore"}}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if body := do(t, h, http.MethodGet, "/recap", "").Body.String(); !strings.Contains(body, "/*/last_seen") {
+		t.Fatal("la regola proposta non compare nel Recap")
+	}
+	if rec := do(t, h, http.MethodPost, "/api/rules", `{"endpoint":"GET /users","path":"/*/last_seen"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("rules = %d: %s", rec.Code, rec.Body.String())
+	}
+	if body := do(t, h, http.MethodGet, "/recap", "").Body.String(); strings.Contains(body, "/*/last_seen") || strings.Contains(body, "PROPOSED RULES") {
+		t.Fatal("dopo Accetta la regola è ancora nel Recap")
 	}
 }

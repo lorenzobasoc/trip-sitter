@@ -25,6 +25,7 @@
         <button type="button" class="btn" data-action="dismiss-rule">NOT NOW</button>
       </div>{{end}}
     </section>{{end}}
+    {{with .ReviewerError}}<p class="silent-box"><span class="silent-glyph" aria-hidden="true">!</span><span class="silent-text">Reviewer unavailable: {{.}}</span></p>{{end}}
     {{with unseenText .Unseen}}<p class="silent-box"><span class="silent-glyph" aria-hidden="true">!</span><span class="silent-text">{{.}} you haven't opened stay to review</span><a href="{{$.KeepHref}}">SHOW ▸</a></p>{{end}}
   </div>
   {{if not .CanApprove}}<aside class="frame payload">
@@ -54,8 +55,8 @@
   </form>
 </div>{{end}}
 
-{{define "decision"}}<footer class="decision-bar" data-undo-seconds="{{.UndoSeconds}}">
+{{define "decision"}}<footer class="decision-bar" data-round="{{.Round}}" data-undo-seconds="{{.UndoSeconds}}" data-pending-seconds="{{if .Pending}}{{.UndoLeft}}{{end}}" data-error="{{.Failure}}">
   <p class="decision-prompt"><span class="caret">&gt;</span><span class="prompt-text">the agent is blocked, waiting for your decision</span><span class="cursor" aria-hidden="true"></span></p>
   {{if not .CanApprove}}<a class="btn keep" href="{{.KeepHref}}">KEEP REVIEWING</a>{{end}}
-  {{if .CanApprove}}<button type="button" class="btn primary" data-action="decide" data-decision="approved">APPROVE ROUND</button>{{else}}<button type="button" class="btn primary" data-action="decide" data-decision="sent_back">SEND BACK TO AGENT ({{.Open}})</button>{{end}}
+  {{if .CanApprove}}<button type="button" class="btn primary" data-action="decide" data-decision="approved"{{if .Pending}} disabled{{end}}>APPROVE ROUND</button>{{else}}<button type="button" class="btn primary" data-action="decide" data-decision="sent_back"{{if .Pending}} disabled{{end}}>SEND BACK TO AGENT ({{.Open}})</button>{{end}}
 </footer>{{end}}

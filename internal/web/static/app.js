@@ -96,25 +96,55 @@ function toast(title, detail, label, onAction) {
   return el;
 }
 
-// showDecided mostra l'approvazione con UNDO; allo scadere della finestra il server consegna la decisione.
-function showDecided() {
-  const seconds = Number(document.querySelector(".decision-bar").dataset.undoSeconds);
+// showDecided mostra l'approvazione con UNDO e poi segue l'esito: il server la consegna solo a finestra chiusa.
+function showDecided(seconds) {
   const el = toast("Round approved", `The agent gets the decision in ${seconds} seconds.`, "UNDO APPROVAL", undoDecision);
-  setTimeout(() => {
-    el.querySelector(".toast-detail").textContent = "The agent has the decision.";
-    el.querySelector("button").disabled = true;
-  }, seconds * 1000);
+  followDecision(el, seconds * 1000);
 }
 
-// decide manda la decisione del round. approved senza aver guardato tutto chiede conferma (409 "unseen changes").
+// decisionState legge lo stato della decisione; null se la richiesta non riesce (il banner dice perché).
+async function decisionState() {
+  const res = await send("GET", "/api/decision");
+  if (!(await check(res))) return null;
+  return res.json();
+}
+
+// followDecision aspetta la fine della finestra e legge l'esito: "The agent has the decision" solo se è stata consegnata.
+function followDecision(el, ms) {
+  setTimeout(async () => {
+    const st = await decisionState();
+    if (st === null) {
+      failed("approved", "Could not read the decision.");
+    } else if (st.pending) {
+      followDecision(el, st.remaining_ms + 50);
+    } else if (st.error) {
+      failed("approved", st.error);
+    } else if (st.done) {
+      el.querySelector(".toast-detail").textContent = "The agent has the decision.";
+      el.querySelector("button").disabled = true;
+    } else {
+      location.reload(); // annullata in un'altra scheda: la pagina torna com'era
+    }
+  }, ms);
+}
+
+// failed mostra che la decisione non è arrivata all'agente; RETRY la rimanda, il round è ancora aperto.
+function failed(decision, detail) {
+  toast("! Could not send to the agent", detail, "RETRY", () => {
+    decide(decision, false, document.querySelector('[data-action="decide"]'));
+  });
+}
+
+// decide manda la decisione del round, con il numero di round mostrato. approved senza aver guardato tutto chiede conferma (409 "unseen changes").
 async function decide(decision, approveUnseen, btn) {
+  const bar = document.querySelector(".decision-bar");
   btn.disabled = true;
   btn.setAttribute("aria-busy", "true");
-  const res = await send("POST", "/api/decision", { decision, approve_unseen: approveUnseen });
-  const text = res ? (await res.text()).trim() : "";
+  const res = await send("POST", "/api/decision", { round: Number(bar.dataset.round), decision, approve_unseen: approveUnseen });
+  const text = res ? (await res.text().catch(() => "")).trim() : "";
   if (res && res.ok) {
     if (decision === "approved") {
-      showDecided();
+      showDecided(Number(bar.dataset.undoSeconds));
     } else {
       toast("Sent back to the agent", "The agent gets your comments.", "", null);
     }
@@ -124,14 +154,14 @@ async function decide(decision, approveUnseen, btn) {
   btn.removeAttribute("aria-busy");
   if (res && res.status === 409 && text === "unseen changes") {
     document.querySelector("dialog.confirm").showModal();
-  } else if (res) {
-    showError(`Action failed (${res.status}): ${text}`);
+  } else {
+    failed(decision, text || "The server did not answer.");
   }
 }
 
 // undoDecision annulla l'approvazione entro la finestra; a successo la pagina torna com'era, con la decisione da prendere.
 async function undoDecision() {
-  if (await post("/api/decision/undo")) location.reload();
+  if (await post("/api/decision/undo", {})) location.reload();
 }
 
 // deleteComment elimina il commento; il toast con RESTORE sopravvive al ricaricamento grazie a sessionStorage.
@@ -151,7 +181,7 @@ function showDeleted() {
   sessionStorage.removeItem("toast");
   const { id, text } = JSON.parse(raw);
   toast("Comment deleted", `“${text}”`, "RESTORE", async () => {
-    if (await post(`/api/comments/${id}/restore`)) location.reload();
+    if (await post(`/api/comments/${id}/restore`, {})) location.reload();
   });
 }
 
@@ -262,4 +292,8 @@ document.addEventListener("submit", (e) => {
   sendComposer(form);
 });
 
-if (document.querySelector(".toasts")) showDeleted();
+// Al caricamento: una decisione in attesa riparte dal toast dell'UNDO, un errore di consegna mostra RETRY, altrimenti il toast di un'eliminazione.
+const bar = document.querySelector(".decision-bar");
+if (bar && bar.dataset.pendingSeconds !== "") showDecided(Number(bar.dataset.pendingSeconds));
+else if (bar && bar.dataset.error) failed("approved", bar.dataset.error);
+else if (document.querySelector(".toasts")) showDeleted();
