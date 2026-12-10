@@ -309,11 +309,16 @@ func TestRunProgressEmitsStepsInOrder(t *testing.T) {
 	cfg.Reviewer.Disabled = true
 	var seq []string
 	var last Event
+	prev := -1
 	p := func(e Event) {
 		if len(seq) == 0 || seq[len(seq)-1] != e.Step {
 			seq = append(seq, e.Step)
 		}
 		if e.Step == "replay" {
+			if e.Done < prev {
+				t.Errorf("replay torna indietro: %d dopo %d", e.Done, prev)
+			}
+			prev = e.Done
 			last = e
 		}
 	}
@@ -324,7 +329,7 @@ func TestRunProgressEmitsStepsInOrder(t *testing.T) {
 	if want := []string{"base started", "replay", "head started", "replay"}; !slices.Equal(seq, want) {
 		t.Fatalf("passi = %v, voluti %v", seq, want)
 	}
-	if last.Total != len(r.Requests) || last.Done != last.Total {
-		t.Fatalf("ultimo replay = %+v, richieste %d", last, len(r.Requests))
+	if last.Total != 3*len(r.Requests) || last.Done != last.Total {
+		t.Fatalf("ultimo replay = %+v, richieste %d (tre passaggi)", last, len(r.Requests))
 	}
 }

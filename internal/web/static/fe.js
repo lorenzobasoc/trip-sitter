@@ -156,6 +156,7 @@ composer.addEventListener("submit", async (e) => {
   const save = composer.querySelector('button[type="submit"]');
   save.disabled = true;
   const ok = await send("/api/comments", {
+    round: Number(document.body.dataset.round),
     target: { kind: "element", ref: [body.dataset.component, body.dataset.scenario, side, selector].join("|") },
     text: composer.elements.text.value,
     base_html: htmls.base ?? "",

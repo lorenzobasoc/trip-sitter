@@ -74,7 +74,7 @@ func TestApproveUnknownKey(t *testing.T) {
 
 func TestCommentOnChangeHasEvidence(t *testing.T) {
 	r, stateDir := testRound(t)
-	body := `{"target":{"kind":"change","ref":"k1"},"text":"Questa differenza non è voluta: correggila."}`
+	body := `{"round":1,"target":{"kind":"change","ref":"k1"},"text":"Questa differenza non è voluta: correggila."}`
 	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/comments", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
@@ -140,7 +140,7 @@ func TestFEPage(t *testing.T) {
 func TestCommentOnElementCarriesBothSides(t *testing.T) {
 	r, stateDir := testRound(t)
 	pv := Previews{"Cart": {"http://127.0.0.1:18101/", "http://127.0.0.1:18102/"}}
-	body := `{"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Il bottone è sparito.","base_html":"<button>Pay</button>","head_html":"<button>Pagare</button>"}`
+	body := `{"round":1,"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Il bottone è sparito.","base_html":"<button>Pay</button>","head_html":"<button>Pagare</button>"}`
 	rec := do(t, Handler(stateDir, r, pv, make(chan string, 1)), http.MethodPost, "/api/comments", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
@@ -165,7 +165,7 @@ func TestCommentOnElementCarriesBothSides(t *testing.T) {
 func TestCommentOnElementMissingSide(t *testing.T) {
 	r, stateDir := testRound(t)
 	pv := Previews{"Cart": {"http://127.0.0.1:18101/", "http://127.0.0.1:18102/"}}
-	body := `{"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Compare solo qui.","base_html":"","head_html":"<button>Pagare</button>"}`
+	body := `{"round":1,"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Compare solo qui.","base_html":"","head_html":"<button>Pagare</button>"}`
 	if rec := do(t, Handler(stateDir, r, pv, make(chan string, 1)), http.MethodPost, "/api/comments", body); rec.Code != http.StatusOK {
 		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -183,8 +183,8 @@ func TestFEPageListsNotes(t *testing.T) {
 	r, stateDir := testRound(t)
 	pv := Previews{"Cart": {"http://127.0.0.1:18101/?component=Cart", "http://127.0.0.1:18102/?component=Cart"}}
 	h := Handler(stateDir, r, pv, make(chan string, 1))
-	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Nota uno."}`)
-	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|altro|base|h1"},"text":"Altro scenario."}`)
+	do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"element","ref":"Cart|default|head|button.pay"},"text":"Nota uno."}`)
+	do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"element","ref":"Cart|altro|base|h1"},"text":"Altro scenario."}`)
 	body := do(t, h, http.MethodGet, "/fe/Cart", "").Body.String()
 	if !strings.Contains(body, `data-n="1"`) || !strings.Contains(body, "button.pay") || !strings.Contains(body, "Nota uno.") {
 		t.Fatalf("la pagina FE non elenca la nota: %s", body)
@@ -199,7 +199,7 @@ func TestFEPageEscapesNotes(t *testing.T) {
 	r, stateDir := testRound(t)
 	pv := Previews{"Cart": {"http://127.0.0.1:18101/", "http://127.0.0.1:18102/"}}
 	h := Handler(stateDir, r, pv, make(chan string, 1))
-	do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"element","ref":"Cart|default|base|p"},"text":"<b>x</b>"}`)
+	do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"element","ref":"Cart|default|base|p"},"text":"<b>x</b>"}`)
 	body := do(t, h, http.MethodGet, "/fe/Cart", "").Body.String()
 	if !strings.Contains(body, "&lt;b&gt;") {
 		t.Fatalf("la nota non è escapata nella pagina FE")
@@ -221,7 +221,7 @@ func testFinding() reviewer.Finding {
 func TestCommentOnFindingHasEvidence(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Findings = []reviewer.Finding{testFinding()}
-	body := `{"target":{"kind":"finding","ref":"f001"},"text":"Confermo: lo sconto è doppio."}`
+	body := `{"round":1,"target":{"kind":"finding","ref":"f001"},"text":"Confermo: lo sconto è doppio."}`
 	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/comments", body); rec.Code != http.StatusOK {
 		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -236,7 +236,7 @@ func TestCommentOnFindingHasEvidence(t *testing.T) {
 
 func TestCommentOnUnknownFinding(t *testing.T) {
 	r, stateDir := testRound(t)
-	body := `{"target":{"kind":"finding","ref":"f999"},"text":"?"}`
+	body := `{"round":1,"target":{"kind":"finding","ref":"f999"},"text":"?"}`
 	if rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/comments", body); rec.Code != http.StatusNotFound {
 		t.Fatalf("finding sconosciuta = %d, atteso 404", rec.Code)
 	}
@@ -291,7 +291,7 @@ func linesRound(t *testing.T) (*review.Round, string) {
 
 func TestCommentOnLinesHasEvidence(t *testing.T) {
 	r, stateDir := linesRound(t)
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/comments", `{"target":{"kind":"lines","ref":"backend/trips.py:36-37"},"text":"use the time zone"}`)
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"lines","ref":"backend/trips.py:36-37"},"text":"use the time zone"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -309,7 +309,7 @@ func TestCommentOnLinesOutsideHunk(t *testing.T) {
 	r, stateDir := linesRound(t)
 	h := Handler(stateDir, r, nil, make(chan string, 1))
 	for _, ref := range []string{"backend/trips.py:30-40", "backend/trips.py:36-40", "backend/other.py:36-37"} {
-		body := `{"target":{"kind":"lines","ref":"` + ref + `"},"text":"x"}`
+		body := `{"round":1,"target":{"kind":"lines","ref":"` + ref + `"},"text":"x"}`
 		if rec := do(t, h, http.MethodPost, "/api/comments", body); rec.Code != http.StatusNotFound {
 			t.Fatalf("%s: POST = %d, voluto 404", ref, rec.Code)
 		}
@@ -319,7 +319,7 @@ func TestCommentOnLinesOutsideHunk(t *testing.T) {
 func TestCommentOnIntent(t *testing.T) {
 	r, stateDir := linesRound(t)
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"intent","ref":"sconto-15"},"text":"keep it simple"}`); rec.Code != http.StatusOK {
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"intent","ref":"sconto-15"},"text":"keep it simple"}`); rec.Code != http.StatusOK {
 		t.Fatalf("POST = %d", rec.Code)
 	}
 	body := do(t, h, http.MethodGet, "/backend?change=1", "").Body.String()
@@ -331,7 +331,7 @@ func TestCommentOnIntent(t *testing.T) {
 func TestChangePageShowsLineNumbersAndComment(t *testing.T) {
 	r, stateDir := linesRound(t)
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"lines","ref":"backend/trips.py:36-37"},"text":"use the time zone"}`); rec.Code != http.StatusOK {
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"lines","ref":"backend/trips.py:36-37"},"text":"use the time zone"}`); rec.Code != http.StatusOK {
 		t.Fatalf("POST = %d", rec.Code)
 	}
 	body := do(t, h, http.MethodGet, "/backend?change=1", "").Body.String()
@@ -1164,7 +1164,7 @@ func TestCommentWriteClearsFailure(t *testing.T) {
 	s, _, _, _ := decisionServer(t, time.Hour)
 	h := s.routes()
 	s.failed = "mkdir: boom" // lasciato da una consegna fallita
-	if rec := do(t, h, http.MethodPost, "/api/comments", `{"target":{"kind":"change","ref":"k1"},"text":"x"}`); rec.Code != http.StatusOK {
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"change","ref":"k1"},"text":"x"}`); rec.Code != http.StatusOK {
 		t.Fatalf("comments = %d: %s", rec.Code, rec.Body.String())
 	}
 	if st := waitDecisionNow(t, h); st.Error != "" {
@@ -1229,7 +1229,7 @@ func TestFEEmbedHidesChrome(t *testing.T) {
 func TestElementCommentCarriesIntentID(t *testing.T) {
 	r, stateDir := frontendRound(t)
 	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
-	body := `{"target":{"kind":"element","ref":"Cart|pieno|head|button.pay"},"text":"too small","head_html":"<button>","intent_id":"sconto-15"}`
+	body := `{"round":1,"target":{"kind":"element","ref":"Cart|pieno|head|button.pay"},"text":"too small","head_html":"<button>","intent_id":"sconto-15"}`
 	if rec := do(t, h, http.MethodPost, "/api/comments", body); rec.Code != http.StatusOK {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -1247,4 +1247,16 @@ func clearEntries(r *review.Round) {
 	r.ByIntent = map[string][]intent.Hunk{}
 	r.Undeclared = nil
 	r.Changes = nil
+}
+
+// Un commento da una pagina di un round vecchio non entra nel round nuovo.
+func TestCommentRejectsOtherRound(t *testing.T) {
+	r, stateDir := testRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"round":2,"target":{"kind":"change","ref":"k1"},"text":"old tab"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("commento su un altro round = %d, voluto 409", rec.Code)
+	}
+	if open, _ := feedback.Open(stateDir); len(open) != 0 {
+		t.Fatalf("commento salvato su un altro round: %+v", open)
+	}
 }

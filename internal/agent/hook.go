@@ -47,6 +47,10 @@ func StopHook(ctx context.Context, projectDir string, stdin io.Reader, stdout io
 	if err != nil {
 		return err
 	}
+	// La pagina può essere caduta durante il giro (porta occupata): niente giro salvato senza pagina.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	stateDir := filepath.Join(projectDir, ".trip-sitter")
 	if err := review.Save(stateDir, r); err != nil {
 		return err

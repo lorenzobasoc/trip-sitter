@@ -1,16 +1,19 @@
 (function () {
   var labels = {
-    "base started": "base backend started",
+    "base started": "preparing before-code and traffic",
     "replay": "replaying traffic",
-    "head started": "head backend started",
+    "head started": "after-code started",
     "reviewer": "AI reviewer",
     "components and preview": "components and previews"
   };
   var glyphs = { done: "✓", run: "…", wait: "·", skip: "—", fail: "✗" };
-  var names = { done: "done", run: "running", wait: "queued", skip: "skipped", fail: "failed" };
+  var names = { done: "done", wait: "queued", skip: "skipped", fail: "failed" };
   var list = document.getElementById("steps");
   var status = document.getElementById("status");
+  var chip = document.getElementById("chip");
+  var duck = document.getElementById("duck");
   var failures = 0;
+  var last = [];
 
   function row(s) {
     var li = document.createElement("li");
@@ -21,13 +24,23 @@
     glyph.textContent = glyphs[s.state];
     var label = document.createElement("span");
     label.textContent = labels[s.step] || s.step;
-    var meta = document.createElement("span");
-    meta.textContent = s.state === "run" && s.total > 0 ? s.done + " / " + s.total : names[s.state];
-    li.append(glyph, label, meta);
+    var info = document.createElement("span");
+    info.className = "info";
+    if (s.state === "run") {
+      if (s.total > 0) info.append(s.done + " / " + s.total + " ");
+      var pill = document.createElement("span");
+      pill.className = "pill";
+      pill.textContent = "● running";
+      info.append(pill);
+    } else {
+      info.textContent = names[s.state];
+    }
+    li.append(glyph, label, info);
     if (s.state === "run" && s.total > 0) {
       var track = document.createElement("div");
       track.className = "meter";
       track.setAttribute("role", "progressbar");
+      track.setAttribute("aria-label", "replaying traffic");
       track.setAttribute("aria-valuemin", "0");
       track.setAttribute("aria-valuemax", String(s.total));
       track.setAttribute("aria-valuenow", String(s.done));
@@ -40,7 +53,19 @@
   }
 
   function render(steps) {
+    last = steps;
     list.replaceChildren.apply(list, steps.map(row));
+  }
+
+  // stop: il server non risponde più. Il giro non va avanti: si ferma l'animazione e le righe in corso diventano errori.
+  function stop() {
+    chip.textContent = "STOPPED";
+    duck.style.animationPlayState = "paused";
+    status.textContent = "trip-sitter has stopped: run the review again";
+    status.classList.add("bad");
+    render(last.map(function (s) {
+      return s.state === "run" ? Object.assign({}, s, { state: "fail" }) : s;
+    }));
   }
 
   function poll() {
@@ -61,7 +86,7 @@
       .catch(function () {
         failures++;
         if (failures >= 5) {
-          status.textContent = "trip-sitter has stopped: run the review again";
+          stop();
           return;
         }
         setTimeout(poll, 500);

@@ -119,3 +119,77 @@ func TestLiveListenFailureMessage(t *testing.T) {
 		t.Fatalf("errore = %v; voluto la porta e 'un'altra istanza'", err)
 	}
 }
+
+// stepStates legge gli stati dei passi da GET /api/progress.
+func stepStates(t *testing.T, l *Live) map[string]string {
+	t.Helper()
+	var got progressBody
+	if err := json.Unmarshal([]byte(do(t, l, http.MethodGet, "/api/progress", "").Body.String()), &got); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, s := range got.Steps {
+		out[s.Step] = s.State
+	}
+	return out
+}
+
+// Con tre passaggi di replay (base, base, head) i passi non tornano indietro: un fatto non torna in corsa.
+func TestLiveNoStepGoesBackToRun(t *testing.T) {
+	l := liveAt(t, context.Background(), t.TempDir())
+	seq := []review.Event{
+		{Step: "base started"},
+		{Step: "replay", Done: 2, Total: 9},
+		{Step: "replay", Done: 5, Total: 9},
+		{Step: "head started"},
+		{Step: "replay", Done: 7, Total: 9},
+		{Step: "reviewer"},
+	}
+	prev := stepStates(t, l)
+	for _, e := range seq {
+		l.Progress(e)
+		cur := stepStates(t, l)
+		for name, was := range prev {
+			if was == "done" && cur[name] != "done" {
+				t.Fatalf("dopo %q il passo %q è passato da done a %s", e.Step, name, cur[name])
+			}
+		}
+		prev = cur
+	}
+	if st := stepStates(t, l); st["head started"] != "done" || st["replay"] != "done" {
+		t.Fatalf("a fine giro head = %s, replay = %s", st["head started"], st["replay"])
+	}
+}
+
+// head started non chiude il replay: il replay chiude quando parte il revisore.
+func TestLiveHeadStartedKeepsReplayRunning(t *testing.T) {
+	l := liveAt(t, context.Background(), t.TempDir())
+	l.Progress(review.Event{Step: "base started"})
+	l.Progress(review.Event{Step: "replay", Done: 1, Total: 9})
+	l.Progress(review.Event{Step: "head started"})
+	if st := stepStates(t, l); st["replay"] != "run" || st["head started"] != "run" {
+		t.Fatalf("dopo head started: replay = %s, head = %s", st["replay"], st["head started"])
+	}
+}
+
+func TestLiveRedirectsOtherPathsToRoot(t *testing.T) {
+	l := liveAt(t, context.Background(), t.TempDir())
+	rec := do(t, l, http.MethodGet, "/tests", "")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("GET /tests = %d, Location %q; voluto 302 a /", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// La pagina di caricamento non deve dichiarare nomi di base/head nell'interfaccia.
+func TestLoadingLabelsAvoidBaseHead(t *testing.T) {
+	l := liveAt(t, context.Background(), t.TempDir())
+	js := do(t, l, http.MethodGet, "/static/loading.js", "").Body.String()
+	for _, bad := range []string{"base backend", "head backend"} {
+		if strings.Contains(js, bad) {
+			t.Errorf("loading.js contiene %q", bad)
+		}
+	}
+	if !strings.Contains(js, "preparing before-code and traffic") || !strings.Contains(js, "after-code started") {
+		t.Error("etichette before/after mancanti in loading.js")
+	}
+}

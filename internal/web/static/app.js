@@ -64,6 +64,7 @@ async function sendComposer(form) {
   const btn = form.querySelector('button[type="submit"]');
   btn.disabled = true;
   const ok = await post("/api/comments", {
+    round: Number(document.body.dataset.round),
     target: { kind: form.dataset.kind, ref: form.dataset.ref },
     text: form.elements.text.value,
   });

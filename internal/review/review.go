@@ -214,6 +214,10 @@ func diffText(hunks []intent.Hunk) string {
 // runBackend riempie r con richieste, risposte e cambiamenti del backend.
 func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Config, env []string, hunks []intent.Hunk, r *Round, p Progress) error {
 	emit(p, Event{Step: "base started"})
+	// Una pagina che non parte annulla il giro prima di toccare il worktree (PrepareBase).
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	stored, err := rules.Load(stateDir)
 	if err != nil {
 		return err
@@ -231,8 +235,10 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 		return err
 	}
 	reqs = append(reqs, extra...)
+	// Tre passaggi di replay (base, base, head): il conteggio è cumulativo sul totale.
+	pass := 0
 	rctx := backend.WithReplayProgress(ctx, func(done int) {
-		emit(p, Event{Step: "replay", Done: min(done, len(reqs)), Total: len(reqs)})
+		emit(p, Event{Step: "replay", Done: pass*len(reqs) + min(done, len(reqs)), Total: 3 * len(reqs)})
 	})
 
 	logDir := filepath.Join(stateDir, "logs")
@@ -246,10 +252,12 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	if err != nil {
 		return err
 	}
+	pass++
 	base2, _, err := sideRun(rctx, cfg, backend.Base, base, reqs, env, logDir)
 	if err != nil {
 		return err
 	}
+	pass++
 	emit(p, Event{Step: "head started"})
 	head, headOpenAPI, err := sideRun(rctx, cfg, backend.Head, projectDir, reqs, headEnv, logDir)
 	if err != nil {

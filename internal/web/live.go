@@ -68,6 +68,7 @@ func StartLive(ctx context.Context, stateDir string) (*Live, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", l.loadingPage)
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
+	mux.Handle("GET /", http.RedirectHandler("/", http.StatusFound))
 	l.loading = mux
 	l.srv = &http.Server{Handler: l, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = l.srv.Serve(ln) }()
@@ -116,15 +117,26 @@ func (l *Live) progress(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// Progress aggiorna la pagina con un passo del giro: i passi prima di e diventano fatti, o saltati se non sono mai partiti.
+// Progress aggiorna la pagina con un passo del giro. Un passo fatto non torna in corsa.
+// head started non chiude il replay (il replay continua sul head); un replay chiude un head started in corso.
 func (l *Live) Progress(e review.Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	i := slices.IndexFunc(l.steps, func(s step) bool { return s.Step == e.Step })
-	if i < 0 {
+	if i < 0 || l.steps[i].State == "done" {
 		return
 	}
-	l.settle(i)
+	switch e.Step {
+	case "head started":
+		l.settle(i, "replay")
+	case "replay":
+		l.settle(i, "")
+		if h := slices.IndexFunc(l.steps, func(s step) bool { return s.Step == "head started" }); h >= 0 && l.steps[h].State == "run" {
+			l.steps[h].State = "done"
+		}
+	default:
+		l.settle(i, "")
+	}
 	s := &l.steps[i]
 	s.State, s.Done, s.Total, s.Err = "run", e.Done, e.Total, e.Err
 	if e.Err != "" {
@@ -132,9 +144,12 @@ func (l *Live) Progress(e review.Event) {
 	}
 }
 
-// settle chiude i passi prima di upto: quelli in corso diventano fatti, quelli mai partiti saltati. Il chiamante tiene l.mu.
-func (l *Live) settle(upto int) {
+// settle chiude i passi prima di upto (salvo keep): quelli in corso diventano fatti, quelli mai partiti saltati. Il chiamante tiene l.mu.
+func (l *Live) settle(upto int, keep string) {
 	for j := range upto {
+		if l.steps[j].Step == keep {
+			continue
+		}
 		switch l.steps[j].State {
 		case "run":
 			l.steps[j].State = "done"
@@ -149,7 +164,7 @@ func (l *Live) Serve(r *review.Round, pv Previews) (string, error) {
 	decided := make(chan string, 1)
 	s := newServer(l.stateDir, r, pv, decided)
 	l.mu.Lock()
-	l.settle(len(l.steps))
+	l.settle(len(l.steps), "")
 	l.review = s.routes()
 	l.mu.Unlock()
 

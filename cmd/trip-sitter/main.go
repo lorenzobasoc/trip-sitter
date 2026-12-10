@@ -150,6 +150,9 @@ func runReview(ctx context.Context, dir string, hook bool, stdin io.Reader, stdo
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := review.Save(filepath.Join(dir, ".trip-sitter"), r); err != nil {
 		return err
 	}

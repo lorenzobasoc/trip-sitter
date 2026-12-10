@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/style.css">
 {{if .Embed}}<link rel="stylesheet" href="/static/app.css">{{end}}
 </head>
-<body class="fe-page{{if .Embed}} embed{{end}}{{if not .Base}} single{{end}}" data-component="{{.Component}}" data-scenario="{{.Scenario}}" data-intent="{{.Intent}}">
+<body class="fe-page{{if .Embed}} embed{{end}}{{if not .Base}} single{{end}}" data-component="{{.Component}}" data-scenario="{{.Scenario}}" data-intent="{{.Intent}}" data-round="{{.Round}}">
 {{if not .Embed}}<header class="top">
   <div class="top-row">
     <a class="round sc fe-back" href="/frontend">← Round {{.Round}}</a>

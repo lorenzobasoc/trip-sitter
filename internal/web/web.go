@@ -601,6 +601,7 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 		BaseHTML string          `json:"base_html"` // solo element: l'iframe non lo mette nel target
 		HeadHTML string          `json:"head_html"`
 		IntentID string          `json:"intent_id"` // solo element: il confronto è aperto dentro un intento
+		Round    int             `json:"round"`
 	}
 	if !decodeBody(w, req, &body) {
 		return
@@ -612,6 +613,11 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Una pagina aperta su un round vecchio non aggiunge commenti al round nuovo.
+	if body.Round != s.r.N {
+		http.Error(w, fmt.Sprintf("round %d is not the current round %d", body.Round, s.r.N), http.StatusConflict)
+		return
+	}
 	if s.closed() {
 		http.Error(w, errDecided.Error(), http.StatusConflict)
 		return

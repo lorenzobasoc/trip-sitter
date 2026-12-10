@@ -54,6 +54,9 @@ const (
 // Le anteprime del componente Cart sono su 127.0.0.1:18122.
 // Esecuzione: go test -tags manual -run TestManualServeFixture -timeout 0 ./internal/web/
 func TestManualServeFixture(t *testing.T) {
+	if os.Getenv("TS_FIXTURE_LOADING") == "1" {
+		loadingFixture(t)
+	}
 	pages := http.NewServeMux()
 	for route, body := range map[string]string{
 		"GET /base": cartBaseBody, "GET /head": cartHeadBody,
@@ -204,18 +207,6 @@ func TestManualServeFixture(t *testing.T) {
 
 	}
 
-	if os.Getenv("TS_FIXTURE_LOADING") == "1" {
-		// Pagina di caricamento: base fatto, replay in corso a 62/118, il resto in attesa.
-		listenAddr = fixtureAddr
-		live, err := StartLive(context.Background(), stateDir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fmt.Println("Pagina di caricamento di prova su " + live.URL() + " (Ctrl-C per fermare)")
-		live.Progress(review.Event{Step: "base started"})
-		live.Progress(review.Event{Step: "replay", Done: 62, Total: 118})
-		<-make(chan struct{})
-	}
 	ln, err := net.Listen("tcp", fixtureAddr)
 	if err != nil {
 		t.Fatal(err)
@@ -228,4 +219,21 @@ func TestManualServeFixture(t *testing.T) {
 	}
 	srv := &http.Server{Handler: Handler(stateDir, r, pv, make(chan string, 1)), ReadHeaderTimeout: 10 * time.Second}
 	t.Fatal(srv.Serve(ln))
+}
+
+// loadingFixture serve la pagina di caricamento con base fatto, replay a 62/118 e il resto in attesa (TS_FIXTURE_ADDR, default fixtureAddr).
+func loadingFixture(t *testing.T) {
+	addr := fixtureAddr
+	if a := os.Getenv("TS_FIXTURE_ADDR"); a != "" {
+		addr = a
+	}
+	listenAddr = addr
+	live, err := StartLive(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("Pagina di caricamento di prova su " + live.URL() + " (Ctrl-C per fermare)")
+	live.Progress(review.Event{Step: "base started"})
+	live.Progress(review.Event{Step: "replay", Done: 62, Total: 118})
+	<-make(chan struct{})
 }
