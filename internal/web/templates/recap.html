@@ -55,7 +55,7 @@
 
 {{define "commentRow"}}<div class="comment-row" data-id="{{.ID}}">
   <div class="comment-line">
-    <span class="comment-where">{{.Where}}</span>
+    <span class="comment-where">{{.Where}}{{with .Detail}}<span class="comment-detail">{{.}}</span>{{end}}</span>
     <span class="comment-text">{{.Text}}</span>
     <span class="comment-actions"><a href="{{.Href}}">go ▸</a> <button type="button" class="link" data-action="edit-comment">edit</button> <button type="button" class="link" data-action="delete-comment">delete</button></span>
   </div>

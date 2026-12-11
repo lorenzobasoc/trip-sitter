@@ -76,5 +76,6 @@
 
 {{define "compare"}}<section class="compare" data-state="{{.State}}">
   <h3 class="compare-title"><span class="caret">&gt;</span> {{.Name}}.tsx <span class="compare-sub">{{.Why}}{{with .Count}} · {{.}}{{end}}</span></h3>
+  {{with .Full}}<a class="compare-full" href="{{.}}">Open full width ▶</a>{{end}}
   {{with .Embed}}<iframe class="compare-frame" src="{{.}}" title="{{$.Name}} before and after"></iframe>{{else}}<p class="compare-note">{{.Note}}</p>{{end}}
 </section>{{end}}

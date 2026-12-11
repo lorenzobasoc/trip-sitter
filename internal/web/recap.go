@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -60,10 +61,11 @@ func sideChipOf(label string, gs []group) sideChip {
 }
 
 // commentRow è un commento nel Recap: dove è scritto, cosa dice, e la pagina dove tornare.
-type commentRow struct{ ID, Where, Text, Href string }
+type commentRow struct{ ID, Where, Text, Href, Detail string }
 
-// unseenCount sono le voci aperte che l'utente non ha ancora guardato: Changes sono le differenze, Findings i problemi.
-type unseenCount struct{ Changes, Findings int }
+// unseenCount sono le voci aperte che l'utente non ha ancora guardato: Changes sono le differenze, Code i pezzi di codice,
+// Findings i problemi.
+type unseenCount struct{ Changes, Code, Findings int }
 
 // recap è la pagina Recap: commenti per lato, verdetto provvisorio, regole proposte e la decisione.
 func (s *server) recap(w http.ResponseWriter, _ *http.Request) {
@@ -93,7 +95,7 @@ func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration, fs fe
 		Verdict:       verdictOf(r),
 		ReviewerError: r.ReviewerError,
 		Rules:         r.SuggestedRules,
-		Unseen:        unseenOf(gs),
+		Unseen:        unseenOf(r, gs, open),
 		Payload:       feedback.Format(open),
 		CanApprove:    len(open) == 0,
 		Open:          len(open),
@@ -110,6 +112,9 @@ func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration, fs fe
 	d.Summary = summaryOf(r, gs)
 	for _, c := range open {
 		row := commentRow{ID: c.ID, Where: whereOf(r, c), Text: c.Text, Href: commentHref(r, gs, c)}
+		if parts := strings.SplitN(c.Target.Ref, "|", 4); c.Target.Kind == "element" && len(parts) == 4 {
+			row.Detail = parts[3]
+		}
 		if c.Target.Kind == "element" || strings.HasPrefix(row.Href, "/frontend") {
 			d.Frontend = append(d.Frontend, row)
 		} else {
@@ -195,10 +200,37 @@ func whereOf(r *review.Round, c feedback.Comment) string {
 		}
 	case "element":
 		if parts := strings.SplitN(ref, "|", 4); len(parts) == 4 {
-			return parts[0] + " · " + parts[3]
+			return elementLabel(parts[0], parts[2], parts[3], c.Evidence)
 		}
 	}
 	return ref
+}
+
+var (
+	tagName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*`)
+	htmlTag = regexp.MustCompile(`<[^>]*>`)
+)
+
+// elementLabel è il titolo di un commento su elemento: "Cart · button "Pay now"". Il tag è quello dell'ultimo pezzo del
+// selettore; il testo è quello visibile dell'elemento sul lato commentato, se c'è.
+func elementLabel(component, side, selector string, ev map[string]any) string {
+	tag := "element"
+	if f := strings.Fields(selector); len(f) > 0 {
+		if t := tagName.FindString(f[len(f)-1]); t != "" {
+			tag = t
+		}
+	}
+	label := component + " · " + tag
+	if html, _ := ev[side+"_html"].(string); strings.HasPrefix(html, "<") {
+		text := strings.Join(strings.Fields(htmlTag.ReplaceAllString(html, " ")), " ")
+		if r := []rune(text); len(r) > 40 {
+			text = string(r[:40]) + "…"
+		}
+		if text != "" {
+			label += ` "` + text + `"`
+		}
+	}
+	return label
 }
 
 // commentHref è la pagina dove il commento è stato scritto: la modifica del suo lato, o la pagina del componente.
@@ -231,15 +263,18 @@ func commentHref(r *review.Round, gs []group, c feedback.Comment) string {
 	return "/backend"
 }
 
-// unseenOf conta le voci aperte di tutti i gruppi: le segnalazioni a parte, il resto sono differenze.
-func unseenOf(gs []group) unseenCount {
+// unseenOf conta le voci aperte che non hanno un commento: le segnalazioni a parte, gli hunk sono pezzi di codice,
+// il resto sono differenze. Una voce commentata è già stata guardata.
+func unseenOf(r *review.Round, gs []group, open []feedback.Comment) unseenCount {
 	var u unseenCount
 	for _, g := range gs {
 		for _, e := range g.Entries {
 			switch {
-			case e.State == "approved":
+			case e.State == "approved" || held(r, g, e, open):
 			case e.Kind == "finding":
 				u.Findings++
+			case e.Kind == "hunk" || e.Kind == "undeclared":
+				u.Code++
 			default:
 				u.Changes++
 			}
@@ -271,8 +306,17 @@ func unseenText(u unseenCount) string {
 	if u.Changes > 0 {
 		parts = append(parts, counted(u.Changes, "difference"))
 	}
+	if u.Code > 0 {
+		parts = append(parts, counted(u.Code, "code block"))
+	}
 	if u.Findings > 0 {
 		parts = append(parts, counted(u.Findings, "problem"))
 	}
-	return strings.Join(parts, " and ")
+	if len(parts) == 0 {
+		return ""
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }

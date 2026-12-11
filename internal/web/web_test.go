@@ -8,13 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/feedback"
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/model"
@@ -281,14 +280,6 @@ func TestAcceptRuleRejectsEmpty(t *testing.T) {
 		if rec := do(t, h, http.MethodPost, "/api/rules", body); rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s = %d, atteso 400", body, rec.Code)
 		}
-	}
-}
-
-func TestStaticStyle(t *testing.T) {
-	r, stateDir := testRound(t)
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodGet, "/static/style.css", "")
-	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/css") {
-		t.Fatalf("GET /static/style.css = %d, %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }
 
@@ -1326,19 +1317,6 @@ func TestCommentRejectsOtherRound(t *testing.T) {
 	}
 }
 
-// Nessun testo sotto 12px nel foglio di stile della review.
-func TestNoTextUnder12px(t *testing.T) {
-	css, err := staticFS.ReadFile("static/style.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range regexp.MustCompile(`font(?:-size)?:\s*(\d+)px`).FindAllStringSubmatch(string(css), -1) {
-		if n, _ := strconv.Atoi(m[1]); n < 12 {
-			t.Errorf("font-size %dpx in style.css, minimo 12px", n)
-		}
-	}
-}
-
 // Ogni differenza, segnalazione e hunk non dichiarato si commenta dalla sua card: anche una differenza senza intento.
 func TestEveryItemOffersComment(t *testing.T) {
 	r, stateDir := testRound(t)
@@ -1382,5 +1360,15 @@ func TestUndeclaredCommentHoldsGroupDifferences(t *testing.T) {
 	refs, _ := review.ApprovedRefs(stateDir)
 	if len(apps)+len(refs) != 0 {
 		t.Fatalf("con commento su hunk approvato: %v %v", apps, refs)
+	}
+}
+
+// Un comando fallito non ha codice d'uscita: la riga dei test lo dice in rosso.
+func TestFailedCommandRowIsRed(t *testing.T) {
+	r, _ := testRound(t)
+	r.Commands = []evidence.Command{{Command: "make build", Failed: true}}
+	row := testsOf(r).Commands[0]
+	if row.Label != "failed" || row.State != "fail" {
+		t.Fatalf("comando fallito: label %q state %q, voluti \"failed\" e \"fail\"", row.Label, row.State)
 	}
 }

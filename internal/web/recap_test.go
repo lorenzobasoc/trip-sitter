@@ -75,8 +75,44 @@ func TestRecapUnseenCount(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Findings = []reviewer.Finding{{ID: "f001", File: "backend/pricing.py", Line: 3, Text: "x", Severity: "high", Status: "unverified"}}
 	// testRound: una change non approvata, un hunk dell'intento, un hunk non dichiarato; più una segnalazione.
-	if got := recapFor(t, r, stateDir).Unseen; got != (unseenCount{Changes: 3, Findings: 1}) {
-		t.Fatalf("Unseen = %+v, atteso {3 1}", got)
+	// Gli hunk sono pezzi di codice, non differenze.
+	if got := recapFor(t, r, stateDir).Unseen; got != (unseenCount{Changes: 1, Code: 2, Findings: 1}) {
+		t.Fatalf("Unseen = %+v, atteso {1 2 1}", got)
+	}
+}
+
+// Una voce con un commento aperto è già stata guardata: non conta più tra quelle da vedere.
+func TestRecapUnseenSkipsCommented(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Findings = []reviewer.Finding{{ID: "f001", File: "backend/pricing.py", Line: 3, Text: "x", Severity: "high", Status: "unverified"}}
+	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "change", Ref: "k1"}, Text: "uno"})
+	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "undeclared", Ref: review.HunkRef(r.Undeclared[0])}, Text: "due"})
+	if got := recapFor(t, r, stateDir).Unseen; got != (unseenCount{Code: 1, Findings: 1}) {
+		t.Fatalf("Unseen = %+v, atteso {0 1 1}: change e hunk commentati non contano", got)
+	}
+}
+
+func TestUnseenTextNamesCodeBlocks(t *testing.T) {
+	if got := unseenText(unseenCount{Changes: 1, Code: 2, Findings: 1}); got != "1 difference, 2 code blocks and 1 problem" {
+		t.Fatalf("unseenText = %q", got)
+	}
+	if got := unseenText(unseenCount{Code: 1}); got != "1 code block" {
+		t.Fatalf("unseenText solo codice = %q", got)
+	}
+}
+
+// Il commento su un elemento ha come titolo componente, tag e testo visibile; il selettore resta come dettaglio.
+func TestRecapElementTitleIsReadable(t *testing.T) {
+	r, stateDir := testRound(t)
+	const sel = "div.cart > button.pay:nth-child(2)"
+	addFeedback(t, stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "element", Ref: "Cart|pieno|head|" + sel}, Text: "button too small",
+		Evidence: map[string]any{"component": "Cart", "scenario": "pieno", "side": "head", "selector": sel, "head_html": `<button class="pay">Pay <b>now</b></button>`}})
+	row := recapFor(t, r, stateDir).Frontend[0]
+	if row.Where != `Cart · button "Pay now"` {
+		t.Fatalf("Where = %q, atteso il titolo leggibile", row.Where)
+	}
+	if row.Detail != sel {
+		t.Fatalf("Detail = %q, atteso il selettore", row.Detail)
 	}
 }
 

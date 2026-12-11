@@ -4,43 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>trip-sitter · {{.Component}} · round {{.Round}}</title>
-<link rel="stylesheet" href="/static/style.css">
-{{if .Embed}}<link rel="stylesheet" href="/static/app.css">{{end}}
+<link rel="stylesheet" href="/static/app.css">
 </head>
-<body class="fe-page{{if .Embed}} embed{{end}}{{if not .Base}} single{{end}}" data-component="{{.Component}}" data-scenario="{{.Scenario}}" data-intent="{{.Intent}}" data-round="{{.Round}}">
-{{if not .Embed}}<header class="top">
-  <div class="top-row">
-    <a class="round sc fe-back" href="/frontend">← Round {{.Round}}</a>
-    <h1 class="fe-name">{{.Component}}</h1>
-    <form method="get" class="fe-scenario">
-      <label class="sc">Scenario <select name="scenario">{{range .Scenarios}}<option value="{{.}}"{{if eq . $.Scenario}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-      <noscript><button type="submit" class="btn">Show</button></noscript>
-    </form>
-  </div>
-  <p class="fe-guide" data-guide>Hold <kbd data-alt-key>Alt (⌥ Option on Mac)</kbd> and click any part of either side to comment on it. The agent gets that part from both sides.</p>
-</header>{{end}}
-<div id="error" role="alert" hidden></div>
+<body class="app fe-page{{if .Embed}} embed{{end}}{{if not .Base}} single{{end}}" data-component="{{.Component}}" data-scenario="{{.Scenario}}" data-intent="{{.Intent}}" data-round="{{.Round}}">
+{{if not .Embed}}<header class="bar">
+  <a class="ctx fe-back" href="/frontend">← Round {{.Round}}</a>
+  <h1 class="title">{{.Component}}</h1>
+  <form method="get" class="fe-scenario">
+    <label class="comp-row-label">SCENARIO <select name="scenario">{{range .Scenarios}}<option value="{{.}}"{{if eq . $.Scenario}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <noscript><button type="submit" class="btn">Show</button></noscript>
+  </form>
+</header>
+<p class="fe-guide" data-guide>Hold <kbd data-alt-key>Alt (⌥ Option on Mac)</kbd> and click any part of either side to comment on it. The agent gets that part from both sides.</p>{{end}}
+<div id="error" class="error" role="alert" hidden></div>
 
 <main class="fe-body">
-  {{with .Base}}<h2 id="base-label" class="sc fe-label">BEFORE</h2>
+  {{with .Base}}<h2 id="base-label" class="fe-label">BEFORE</h2>
   <iframe id="base" src="{{.}}" title="Before"></iframe>{{end}}
-  <h2 id="head-label" class="sc fe-label">{{if .Base}}AFTER THE AGENT{{else}}AFTER THE AGENT · NEW IN THIS CHANGE{{end}}</h2>
+  <h2 id="head-label" class="fe-label">{{if .Base}}AFTER THE AGENT{{else}}AFTER THE AGENT · NEW IN THIS CHANGE{{end}}</h2>
   <iframe id="head" src="{{.Head}}" title="After the agent"></iframe>
   <ol id="rail">{{range .Notes}}<li><button type="button" data-action="select-note" data-n="{{.N}}">{{.N}}</button></li>{{end}}</ol>
-  <aside class="margin fe-margin">
-    <form id="composer" class="fe-composer" hidden>
-      <h3 id="composer-title" class="sc"></h3>
+  <aside class="fe-margin">
+    <form id="composer" class="composer" hidden>
+      <h3 id="composer-title" class="comp-row-label"></h3>
       <textarea name="text" required placeholder="What should change?"></textarea>
-      <details><summary class="sc">Before HTML</summary><pre id="composer-base"></pre></details>
-      <details><summary class="sc">After HTML</summary><pre id="composer-head"></pre></details>
-      <div class="fe-acts">
+      <details><summary class="comp-row-label">Before HTML</summary><pre id="composer-base"></pre></details>
+      <details><summary class="comp-row-label">After HTML</summary><pre id="composer-head"></pre></details>
+      <div class="composer-actions">
         <button type="submit" class="btn primary">Save comment</button>
         <button type="button" class="btn" data-action="cancel">Cancel</button>
       </div>
     </form>
     <section>
-      <h3 class="sc">Comments on this scenario</h3>
-      <ol id="notes" class="fe-notes">{{range .Notes}}<li><span class="fe-note-n">{{.N}}</span><div><div class="fe-where mono"><span>{{if eq .Side "base"}}before{{else}}after the agent{{end}}</span><span class="fe-sel" title="{{.Selector}}">{{.Selector}}</span></div><p>{{.Text}}</p></div></li>{{else}}<li class="empty">No comments yet.</li>{{end}}</ol>
+      <h3 class="comp-row-label">Comments on this scenario</h3>
+      <ol id="notes" class="fe-notes">{{range .Notes}}<li><span class="fe-note-n">{{.N}}</span><div><div class="fe-where"><span>{{if eq .Side "base"}}before{{else}}after the agent{{end}}</span><span class="fe-sel" title="{{.Selector}}">{{.Selector}}</span></div><p>{{.Text}}</p></div></li>{{else}}<li class="empty">No comments yet.</li>{{end}}</ol>
     </section>
   </aside>
 </main>

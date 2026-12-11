@@ -1187,6 +1187,14 @@ body.app {
   color: var(--text);
 }
 
+.comment-detail {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .comment-text {
   flex: 1;
   min-width: 0;
@@ -1431,6 +1439,7 @@ body.app {
 .comp-card[data-state="new"] { --m: var(--new); }
 .comp-card[data-state="same"] { --m: var(--ok); }
 .comp-card[data-state="pending"] { --m: var(--review); }
+.comp-card[data-state="removed"] { --m: var(--bad); }
 .comp-card:hover { background: var(--panel-active); }
 .comp-card[aria-current="true"] {
   --muted: var(--text); /* sul fondo tinto il muted scende sotto 4.5:1 */
@@ -1475,6 +1484,9 @@ body.app {
   border: 2px solid var(--line);
   background: var(--bg);
 }
+/* ancora alla pagina intera (/fe/<nome>) a tutta larghezza, con lo stesso scenario */
+.compare-full { align-self: flex-start; font-size: 12px; color: var(--accent); text-decoration: none; }
+.compare-full:hover { color: var(--title); }
 .compare-note { margin: 0; padding: 16px; border: 1px dashed var(--line); color: var(--muted); font-size: 12px; line-height: 1.5; }
 .compare { display: flex; flex-direction: column; gap: 10px; margin: 0 0 4px; }
 .change-frame .compare { margin: 16px 0; }
@@ -1604,3 +1616,171 @@ body.app {
     justify-content: center;
   }
 }
+
+/* Pagina componenti e confronto in linea (fe.html): base | filo | head | margine, sotto la barra in alto. */
+.fe-page { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+.fe-page .error { margin: 16px 32px 0; }
+.fe-scenario { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.fe-scenario select {
+  font: 12px/1 var(--mono);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 8px 10px;
+}
+.fe-back { text-decoration: none; }
+.fe-guide { margin: 0; padding: 12px 32px 0; font-size: 12px; color: var(--muted); }
+.fe-guide kbd {
+  font: 12px/1 var(--mono);
+  color: var(--text);
+  border: 1px solid var(--line);
+  padding: 2px 5px;
+}
+
+.fe-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr) 320px;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "bh . hh m"
+    "bf rail hf m";
+  padding: 0 32px 16px;
+}
+#base-label { grid-area: bh; }
+#head-label { grid-area: hh; }
+#base { grid-area: bf; }
+#head { grid-area: hf; }
+#rail { grid-area: rail; }
+.fe-margin { grid-area: m; }
+
+.fe-label {
+  justify-self: start;
+  margin: 12px 0 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  color: var(--muted);
+}
+#head-label { border-color: var(--changed); color: var(--changed); }
+
+#base, #head {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* Filo centrale: un quadratino per nota, come i pin negli iframe */
+#rail {
+  list-style: none;
+  margin: 0;
+  padding: 12px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  border-left: 1px solid var(--accent);
+  border-right: 1px solid var(--accent);
+}
+#rail button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font: 12px/1 var(--mono);
+  color: var(--bg);
+  background: var(--accent);
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+#rail button:hover { background: var(--title); }
+
+.fe-margin { overflow-y: auto; min-height: 0; padding-top: 12px; }
+.fe-margin .composer { margin: 0 0 24px; }
+.fe-margin summary { cursor: pointer; }
+.fe-margin pre {
+  max-height: 200px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 6px 0 6px 10px;
+  border-left: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fe-notes { list-style: none; margin: 0; padding: 0; }
+.fe-notes li { display: flex; gap: 10px; padding-bottom: 14px; }
+.fe-notes li + li { padding-top: 14px; border-top: 1px solid var(--line); }
+.fe-notes li > div { min-width: 0; }
+.fe-note-n { flex: none; min-width: 1.2em; color: var(--accent); font-weight: 700; }
+.fe-where { display: flex; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
+.fe-where > span:first-child { flex: none; }
+.fe-sel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fe-notes p { margin: 2px 0 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+
+/* Sotto 1100px il margine scende sotto e gli iframe hanno altezza fissa */
+@media (max-width: 1100px) {
+  .fe-page { height: auto; overflow: visible; }
+  .fe-body {
+    grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "bh . hh"
+      "bf rail hf"
+      "m m m";
+    padding: 0 32px 32px;
+  }
+  #base, #head { height: 70vh; min-height: 360px; }
+  .fe-margin {
+    border-top: 1px solid var(--line);
+    margin-top: 24px;
+    padding: 24px 0 0;
+    overflow: visible;
+  }
+}
+
+/* Telefono: iframe impilati, il filo diventa una riga tra base e head */
+@media (max-width: 760px) {
+  .fe-scenario { margin-left: 0; }
+  .fe-page .error { margin: 12px 16px 0; }
+  .fe-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      "bh"
+      "bf"
+      "rail"
+      "hh"
+      "hf"
+      "m";
+    padding: 0 16px 24px;
+  }
+  #base, #head { height: 60vh; min-height: 320px; }
+  #rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 8px 0;
+    border-left: 0;
+    border-right: 0;
+    border-top: 1px solid var(--accent);
+    border-bottom: 1px solid var(--accent);
+  }
+}
+
+/* Pagina intera con una sola versione (componente nuovo): il confronto lascia il posto alla head */
+.fe-page.single .fe-body {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "hh m" "hf m" "rail m";
+}
+.fe-page.single #base, .fe-page.single #base-label { display: none; }

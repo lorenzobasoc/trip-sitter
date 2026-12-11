@@ -38,6 +38,7 @@ func TestComponentStates(t *testing.T) {
 		want string
 	}{
 		{"nuovo solo in head", workspace.Affected{Name: "D", New: true}, nil, "new"},
+		{"rimosso in head", workspace.Affected{Name: "E", Removed: true}, nil, "removed"},
 		{"nessun confronto ancora", workspace.Affected{Name: "C"}, nil, "pending"},
 		{"identico in tutti gli scenari", workspace.Affected{Name: "C"}, map[string]bool{"pieno": true, "vuoto": true}, "same"},
 		{"uno scenario diverso", workspace.Affected{Name: "C"}, map[string]bool{"pieno": true, "vuoto": false}, "changed"},
@@ -330,15 +331,34 @@ func TestAltHintOnFrontendPages(t *testing.T) {
 	}
 }
 
-// app.css (paletta e JetBrains Mono) serve solo alla pagina incorporata: la pagina intera resta com'era.
-func TestAppCSSOnlyInEmbed(t *testing.T) {
+// La pagina intera e il confronto in linea usano il foglio del design nuovo (app.css), non quello vecchio.
+func TestFEPagesUseSharedCSS(t *testing.T) {
 	r, stateDir := frontendRound(t)
 	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
-	if body := do(t, h, http.MethodGet, "/fe/Cart?scenario=pieno", "").Body.String(); strings.Contains(body, "/static/app.css") {
-		t.Error("la pagina /fe intera carica app.css")
+	for _, p := range []string{"/fe/Cart?scenario=pieno", "/fe/Cart?embed=1&scenario=pieno"} {
+		body := do(t, h, http.MethodGet, p, "").Body.String()
+		if !strings.Contains(body, "/static/app.css") || strings.Contains(body, "/static/style.css") {
+			t.Errorf("%s: il foglio non è app.css", p)
+		}
+		if !strings.Contains(body, `<body class="app `) {
+			t.Errorf("%s: il body non prende lo stile app (font, colori)", p)
+		}
 	}
-	if body := do(t, h, http.MethodGet, "/fe/Cart?embed=1&scenario=pieno", "").Body.String(); !strings.Contains(body, "/static/app.css") {
-		t.Error("l'embed non carica app.css")
+}
+
+// Dal confronto in linea si apre la pagina intera a tutta larghezza, con lo stesso scenario e l'intento.
+func TestCompareLinksToFullWidthPage(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	writeFixture(t, stateDir, "Cart", "pieno")
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	for p, want := range map[string]string{
+		"/frontend?change=1":                  `href="/fe/Cart?intent=sconto-15&amp;scenario=pieno"`,
+		"/frontend/components?component=Cart": `href="/fe/Cart?scenario=pieno"`,
+	} {
+		body := do(t, h, http.MethodGet, p, "").Body.String()
+		if !strings.Contains(body, want) || !strings.Contains(body, "Open full width") {
+			t.Errorf("%s: manca il link a tutta larghezza %s", p, want)
+		}
 	}
 }
 
@@ -444,5 +464,29 @@ func TestElementCommentSendBackWithdrawsApproval(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Un componente cancellato dal giro: la card dice che è stato rimosso, senza anteprima né confronto da chiedere.
+func TestRemovedComponentSaysSo(t *testing.T) {
+	r, _ := frontendRound(t)
+	r.Affected = []workspace.Affected{{Name: "EventLog", File: "frontend/src/components/EventLog.tsx", Removed: true}}
+	r.Components = []string{"EventLog"}
+	cv := componentViews(r, feState{}, Previews{})
+	if len(cv) != 1 {
+		t.Fatalf("componenti: %d, voluto 1", len(cv))
+	}
+	if got := cv[0]; got.State != "removed" || got.Label != "− REMOVED" || got.Why != "was removed" || got.Note != "" {
+		t.Fatalf("componente rimosso: %+v", got)
+	}
+}
+
+func TestRemovedComponentHasNoVisualJob(t *testing.T) {
+	r, _ := frontendRound(t)
+	r.Affected = []workspace.Affected{{Name: "EventLog", File: "frontend/src/components/EventLog.tsx", Removed: true}}
+	fs := feState{Scenarios: map[string][]string{"EventLog": {"pieno"}}}
+	pv := Previews{"EventLog": {"http://127.0.0.1:18101/?component=EventLog", "http://127.0.0.1:18102/?component=EventLog"}}
+	if jobs := visualJobs(r, fs, pv); len(jobs) != 0 {
+		t.Fatalf("componente rimosso: %d confronti visivi, voluti 0", len(jobs))
 	}
 }

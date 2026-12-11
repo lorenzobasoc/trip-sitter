@@ -265,11 +265,14 @@ func testsOf(r *review.Round) *testsPage {
 	}
 	for _, c := range r.Commands {
 		cv := commandOf(c)
-		label := cv.Esito
-		if c.ExitCode == nil { // senza codice d'uscita nessuna etichetta di esito
-			label = ""
+		row := rowView{Name: cv.Time, Value: cv.Command, Label: cv.Esito}
+		switch {
+		case c.Failed:
+			row.State, row.Label = "fail", "failed"
+		case c.ExitCode == nil: // senza codice d'uscita nessuna etichetta di esito
+			row.Label = ""
 		}
-		p.Commands = append(p.Commands, rowView{Name: cv.Time, Value: cv.Command, Label: label})
+		p.Commands = append(p.Commands, row)
 	}
 	for _, e := range r.Untested {
 		p.Untested = append(p.Untested, rowView{Name: e, Value: "no request reaches it", State: "review", Label: stateLabels["review"]})

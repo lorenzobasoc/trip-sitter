@@ -105,6 +105,8 @@ func componentState(a workspace.Affected, scenarios map[string]bool, total int) 
 	switch {
 	case a.New:
 		return "new"
+	case a.Removed:
+		return "removed"
 	case len(scenarios) == 0:
 		return "pending"
 	}
@@ -121,6 +123,7 @@ func componentState(a workspace.Affected, scenarios map[string]bool, total int) 
 
 var componentLabels = map[string]string{
 	"new":     "+ NEW",
+	"removed": "− REMOVED",
 	"changed": "! LOOKS DIFFERENT",
 	"same":    "✓ SAME HTML",
 	"pending": "… TO COMPARE",
@@ -137,6 +140,7 @@ type compView struct {
 	Selected        bool
 	Href            string
 	Embed           string // /fe/<nome>?embed=1…: il confronto in linea ("" se non c'è)
+	Full            string // la stessa pagina senza embed: a tutta larghezza ("" se non c'è confronto)
 }
 
 // componentViews prepara i componenti toccati, nell'ordine di Affected; senza confronto in linea (Embed vuoto).
@@ -153,6 +157,9 @@ func componentViews(r *review.Round, fs feState, pv Previews) []compView {
 		if a.New {
 			cv.Why = "only exists after"
 		}
+		if a.Removed {
+			cv.Why = "was removed"
+		}
 		diff := 0
 		for _, same := range scen {
 			if !same {
@@ -166,6 +173,8 @@ func componentViews(r *review.Round, fs feState, pv Previews) []compView {
 			cv.Count = fmt.Sprintf("same HTML in %d %s", len(scen), plural(len(scen), "scenario"))
 		}
 		switch {
+		case a.Removed: // head non l'ha più: niente anteprima né scenari da chiedere
+			cv.Scenarios = nil
 		case fs.NoScenarios[a.Name]:
 			cv.Scenarios = nil
 			cv.Note = "no scenarios: ask the agent to add fixtures"
@@ -202,6 +211,8 @@ func withEmbed(cv *compView, scenario, intent string) {
 		q.Set("intent", intent)
 	}
 	cv.Embed = "/fe/" + url.PathEscape(cv.Name) + "?" + q.Encode()
+	delete(q, "embed")
+	cv.Full = "/fe/" + url.PathEscape(cv.Name) + "?" + q.Encode()
 }
 
 // pick sceglie il componente mostrato: quello chiesto per nome, altrimenti il primo cambiato, altrimenti il primo.
@@ -229,7 +240,7 @@ func visualJobs(r *review.Round, fs feState, pv Previews) []visualJob {
 	var out []visualJob
 	for _, a := range r.Affected {
 		urls := pv[a.Name]
-		if a.New || urls[0] == "" || urls[1] == "" || fs.NoScenarios[a.Name] {
+		if a.New || a.Removed || urls[0] == "" || urls[1] == "" || fs.NoScenarios[a.Name] {
 			continue
 		}
 		for _, sc := range fs.Scenarios[a.Name] {
