@@ -397,3 +397,52 @@ func TestSameComponentStaysOpenable(t *testing.T) {
 		t.Fatal("il componente identico deve restare apribile e dire SAME HTML")
 	}
 }
+
+// Un commento su un elemento dell'anteprima tiene il lato frontend: con l'intento o senza, approvare non approva niente.
+func TestElementCommentHoldsGroupApproval(t *testing.T) {
+	for _, extra := range []string{`,"intent_id":"sconto-15"`, ``} {
+		r, stateDir := frontendRound(t)
+		h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+		if rec := do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"element","ref":"Cart|pieno|head|.total"},"text":"x"`+extra+`}`); rec.Code != http.StatusOK {
+			t.Fatalf("commento su elemento = %d: %s", rec.Code, rec.Body.String())
+		}
+		if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","side":"frontend","round":1}`); rec.Code != http.StatusNoContent {
+			t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+		}
+		apps, _ := review.Approvals(stateDir)
+		refs, _ := review.ApprovedRefs(stateDir)
+		if len(apps)+len(refs) != 0 {
+			t.Fatalf("commento su elemento (%s) e approvazione: approvato %v %v", extra, apps, refs)
+		}
+	}
+}
+
+// Approvato il frontend, un commento su un elemento e rimandato indietro: al round dopo il frontend è da approvare di nuovo.
+func TestElementCommentSendBackWithdrawsApproval(t *testing.T) {
+	for _, extra := range []string{`,"intent_id":"sconto-15"`, ``} {
+		r, stateDir := frontendRound(t)
+		h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+		if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","side":"frontend","round":1}`); rec.Code != http.StatusNoContent {
+			t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+		}
+		if rec := do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"element","ref":"Cart|pieno|head|.total"},"text":"x"`+extra+`}`); rec.Code != http.StatusOK {
+			t.Fatalf("commento su elemento = %d: %s", rec.Code, rec.Body.String())
+		}
+		if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
+			t.Fatalf("decision = %d: %s", rec.Code, rec.Body.String())
+		}
+		next, _ := frontendRound(t)
+		next.N = 2
+		approved, _ := review.Approved(stateDir)
+		refs, _ := review.ApprovedRefs(stateDir)
+		review.Mark(r, approved, next)
+		next.ApprovedRefs = refs
+		for _, g := range sideGroups(pageGroups(next, nil), next.FrontendDir, sideFrontend) {
+			for _, e := range g.Entries {
+				if e.State == "approved" {
+					t.Fatalf("commento su elemento (%s) rimandato: voce %s del gruppo %s ancora approvata", extra, e.Key, g.Letter)
+				}
+			}
+		}
+	}
+}

@@ -110,7 +110,7 @@ func recapOf(r *review.Round, open []feedback.Comment, undo time.Duration, fs fe
 	d.Summary = summaryOf(r, gs)
 	for _, c := range open {
 		row := commentRow{ID: c.ID, Where: whereOf(r, c), Text: c.Text, Href: commentHref(r, gs, c)}
-		if frontendComment(r, c) {
+		if c.Target.Kind == "element" || strings.HasPrefix(row.Href, "/frontend") {
 			d.Frontend = append(d.Frontend, row)
 		} else {
 			d.Backend = append(d.Backend, row)
@@ -199,12 +199,6 @@ func whereOf(r *review.Round, c feedback.Comment) string {
 		}
 	}
 	return ref
-}
-
-// frontendComment dice se il commento sta nel lato frontend: un elemento dell'anteprima, o un file sotto FrontendDir.
-func frontendComment(r *review.Round, c feedback.Comment) bool {
-	file, _ := c.Evidence["file"].(string)
-	return c.Target.Kind == "element" || r.FrontendDir != "" && strings.HasPrefix(file, r.FrontendDir+"/")
 }
 
 // commentHref è la pagina dove il commento è stato scritto: la modifica del suo lato, o la pagina del componente.

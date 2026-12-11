@@ -1365,3 +1365,22 @@ func TestNotLinkedChangeOffersComment(t *testing.T) {
 		t.Fatal("la differenza non collegata a nessun intento non offre il commento")
 	}
 }
+
+// Un commento su un hunk non dichiarato tiene le differenze del suo gruppo, come un commento di riga.
+func TestUndeclaredCommentHoldsGroupDifferences(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Area.BE = true
+	r.Changes[0].Undeclared = true
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"undeclared","ref":"backend/main.py:10-12"},"text":"x"}`); rec.Code != http.StatusOK {
+		t.Fatalf("commento su hunk = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"X","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	apps, _ := review.Approvals(stateDir)
+	refs, _ := review.ApprovedRefs(stateDir)
+	if len(apps)+len(refs) != 0 {
+		t.Fatalf("con commento su hunk approvato: %v %v", apps, refs)
+	}
+}

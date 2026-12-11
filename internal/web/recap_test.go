@@ -209,3 +209,17 @@ func TestRecapFrontendFileCommentIsFrontend(t *testing.T) {
 		t.Fatalf("frontend = %+v, backend = %+v; voluto un commento per lato", d.Frontend, d.Backend)
 	}
 }
+
+// Un commento d'intento su un intento che sta solo nel frontend va nel lato FRONTEND del Recap.
+func TestRecapIntentCommentOnFrontendOnly(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	r.Changes = nil
+	r.ByIntent["sconto-15"] = []intent.Hunk{{File: cartFile, Start: 5, End: 6, Text: "+const total = 1"}}
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"intent","ref":"sconto-15"},"text":"x"}`); rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	if d := recapFor(t, r, stateDir); len(d.Frontend) != 1 || len(d.Backend) != 0 {
+		t.Fatalf("frontend = %+v, backend = %+v; voluto il commento nel FRONTEND", d.Frontend, d.Backend)
+	}
+}

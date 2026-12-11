@@ -10,6 +10,7 @@ import (
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/model"
 	"trip-sitter/internal/review"
+	"trip-sitter/internal/workspace"
 )
 
 // entry è una voce della guida: una differenza, una segnalazione, un hunk non dichiarato o un endpoint non testato.
@@ -161,7 +162,7 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 
 	for i := range gs { // un'approvazione precedente non vale finché c'è un commento aperto che la tiene
 		for j := range gs[i].Entries {
-			if e := &gs[i].Entries[j]; e.State == "approved" && held(gs[i], *e, open) {
+			if e := &gs[i].Entries[j]; e.State == "approved" && held(r, gs[i], *e, open) {
 				e.State = "open"
 			}
 		}
@@ -216,20 +217,54 @@ func commented(e entry, open []feedback.Comment) bool {
 }
 
 // held dice se un commento aperto trattiene la voce: non si approva e si mostra aperta, anche se era approvata.
-// Un commento d'intento tiene tutto il gruppo; un commento di riga tiene il suo hunk e le differenze del gruppo.
-func held(g group, e entry, open []feedback.Comment) bool {
+// Un commento d'intento, o un commento su un elemento con quell'intento, tiene tutto il gruppo. Un hunk trattenuto
+// (hunkHeld) tiene anche le differenze del gruppo.
+func held(r *review.Round, g group, e entry, open []feedback.Comment) bool {
 	if g.Intent != nil && slices.ContainsFunc(open, func(c feedback.Comment) bool {
-		return c.Target.Kind == "intent" && c.Target.Ref == g.Intent.ID
+		id, _ := c.Evidence["intent_id"].(string)
+		return c.Target.Kind == "intent" && c.Target.Ref == g.Intent.ID || c.Target.Kind == "element" && id == g.Intent.ID
 	}) {
 		return true
 	}
 	if commented(e, open) {
 		return true
 	}
+	if e.Hunk != nil && hunkHeld(r, e, open) {
+		return true
+	}
 	return e.Kind == "change" && slices.ContainsFunc(g.Entries, func(h entry) bool {
-		return h.Hunk != nil && slices.ContainsFunc(open, func(c feedback.Comment) bool {
-			return c.Target.Kind == "lines" && linesIn(c.Target.Ref, *h.Hunk)
-		})
+		return h.Hunk != nil && hunkHeld(r, h, open)
+	})
+}
+
+// hunkHeld dice se un commento aperto tiene l'hunk: un commento di riga che ci cade dentro, un commento sull'hunk
+// non dichiarato, o un commento su un elemento senza intento di un componente che tocca il file dell'hunk.
+func hunkHeld(r *review.Round, h entry, open []feedback.Comment) bool {
+	for _, c := range open {
+		switch c.Target.Kind {
+		case "lines":
+			if linesIn(c.Target.Ref, *h.Hunk) {
+				return true
+			}
+		case "undeclared":
+			if c.Target.Ref == review.HunkRef(*h.Hunk) {
+				return true
+			}
+		case "element":
+			_, byIntent := c.Evidence["intent_id"]
+			if !byIntent && componentTouches(r, c, h.Hunk.File) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// componentTouches dice se il componente di un commento su un elemento tocca il file, direttamente o come file da cui dipende.
+func componentTouches(r *review.Round, c feedback.Comment, file string) bool {
+	name, _ := c.Evidence["component"].(string)
+	return slices.ContainsFunc(r.Affected, func(a workspace.Affected) bool {
+		return a.Name == name && (a.File == file || a.Via != "" && a.Via == file)
 	})
 }
 

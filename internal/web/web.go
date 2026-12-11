@@ -479,7 +479,7 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		gs := sideGroups(pageGroups(s.r, open), s.r.FrontendDir, body.Side)
-		if keys, refs, err = groupEntries(gs, body.Group, open); errors.Is(err, errUnknownGroup) {
+		if keys, refs, err = groupEntries(s.r, gs, body.Group, open); errors.Is(err, errUnknownGroup) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		} else if err != nil {
@@ -503,13 +503,13 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 var errUnknownGroup = errors.New("unknown group")
 
 // groupEntries elenca le Key e le chiavi di approvazione delle voci del gruppo letter di gs che non sono trattenute da un commento aperto.
-func groupEntries(gs []group, letter string, open []feedback.Comment) (keys, refs []string, err error) {
+func groupEntries(r *review.Round, gs []group, letter string, open []feedback.Comment) (keys, refs []string, err error) {
 	i := slices.IndexFunc(gs, func(g group) bool { return g.Letter == letter })
 	if i < 0 {
 		return nil, nil, errUnknownGroup
 	}
 	for _, e := range gs[i].Entries {
-		if held(gs[i], e, open) {
+		if held(r, gs[i], e, open) {
 			continue
 		}
 		if e.Kind == "change" {
@@ -522,10 +522,10 @@ func groupEntries(gs []group, letter string, open []feedback.Comment) (keys, ref
 }
 
 // heldEntries elenca le Key e le chiavi di approvazione delle voci trattenute dai commenti aperti: sono le approvazioni che un rinvio ritira.
-func heldEntries(gs []group, open []feedback.Comment) (keys, refs []string) {
+func heldEntries(r *review.Round, gs []group, open []feedback.Comment) (keys, refs []string) {
 	for _, g := range gs {
 		for _, e := range g.Entries {
-			if !held(g, e, open) {
+			if !held(r, g, e, open) {
 				continue
 			}
 			if e.Kind == "change" {
@@ -785,7 +785,7 @@ func (s *server) decision(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		// Un commento non ritira da solo le approvazioni di ciò che tocca: il round dopo quel contenuto è di nuovo da approvare.
-		keys, refs := heldEntries(pageGroups(s.r, open), open)
+		keys, refs := heldEntries(s.r, pageGroups(s.r, open), open)
 		if err := s.revert(keys, refs); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
