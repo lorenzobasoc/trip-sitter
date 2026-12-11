@@ -2,6 +2,7 @@ package intent
 
 import (
 	"path/filepath"
+	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
 	tspython "github.com/tree-sitter/tree-sitter-python/bindings/go"
@@ -10,11 +11,15 @@ import (
 
 // declKinds sono i nodi che dichiarano un simbolo, per Python e TypeScript.
 var declKinds = map[string]bool{
-	"function_definition":  true,
-	"class_definition":     true,
-	"function_declaration": true,
-	"class_declaration":    true,
-	"variable_declarator":  true,
+	"function_definition":    true,
+	"class_definition":       true,
+	"function_declaration":   true,
+	"class_declaration":      true,
+	"method_definition":      true,
+	"interface_declaration":  true,
+	"type_alias_declaration": true,
+	"enum_declaration":       true,
+	"variable_declarator":    true,
 }
 
 func languageFor(path string) *sitter.Language {
@@ -29,44 +34,63 @@ func languageFor(path string) *sitter.Language {
 	return nil
 }
 
-// SymbolRange restituisce le righe (1-based, fine inclusa) della dichiarazione `name` in src.
-// Il tipo di sorgente si ricava dall'estensione di path; per gli altri file ok è false.
-func SymbolRange(path string, src []byte, name string) (start, end int, ok bool) {
+// SymbolRanges restituisce le righe (1-based, fine inclusa) di ogni dichiarazione di `name` in src.
+// Un nome qualificato ("B.run") vale solo per le dichiarazioni annidate in "B"; uno nudo per tutte.
+// Il tipo di sorgente si ricava dall'estensione di path; per gli altri file non ci sono righe.
+func SymbolRanges(path string, src []byte, name string) [][2]int {
 	lang := languageFor(path)
 	if lang == nil {
-		return 0, 0, false
+		return nil
 	}
 	parser := sitter.NewParser()
 	defer parser.Close()
 	if err := parser.SetLanguage(lang); err != nil {
-		return 0, 0, false
+		return nil
 	}
 	tree := parser.Parse(src, nil)
 	if tree == nil {
-		return 0, 0, false
+		return nil
 	}
 	defer tree.Close()
-	decl := findDecl(tree.RootNode(), src, name)
-	if decl == nil {
-		return 0, 0, false
+	qual, base := "", name
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		qual, base = name[:i], name[i+1:]
 	}
-	return int(decl.StartPosition().Row) + 1, int(decl.EndPosition().Row) + 1, true
+	var out [][2]int
+	for _, decl := range findDecls(tree.RootNode(), src, qual, base, "", nil) {
+		out = append(out, [2]int{int(decl.StartPosition().Row) + 1, int(decl.EndPosition().Row) + 1})
+	}
+	return out
 }
 
-// findDecl cerca in profondità la prima dichiarazione chiamata name; vale anche per
-// export_statement, perché il nodo interno è comunque un discendente.
-func findDecl(n *sitter.Node, src []byte, name string) *sitter.Node {
+// findDecls cerca in profondità le dichiarazioni chiamate base. Con qual non vuoto valgono solo
+// quelle il cui contenitore più vicino si chiama qual; scope è il nome del contenitore corrente.
+// Vale anche per export_statement, perché il nodo interno è comunque un discendente.
+func findDecls(n *sitter.Node, src []byte, qual, base, scope string, out []*sitter.Node) []*sitter.Node {
+	inner := scope
 	if declKinds[n.Kind()] {
-		if nm := n.ChildByFieldName("name"); nm != nil && nm.Utf8Text(src) == name {
-			return rangeNode(n)
+		if nm := n.ChildByFieldName("name"); nm != nil {
+			name := nm.Utf8Text(src)
+			if name == base && (qual == "" || scope == qual) {
+				out = append(out, rangeNode(n))
+			}
+			inner = name
 		}
 	}
 	for i := uint(0); i < n.NamedChildCount(); i++ {
-		if found := findDecl(n.NamedChild(i), src, name); found != nil {
-			return found
+		out = findDecls(n.NamedChild(i), src, qual, base, inner, out)
+	}
+	return out
+}
+
+// overlaps dice se l'hunk tocca una delle righe di ranges.
+func overlaps(h Hunk, ranges [][2]int) bool {
+	for _, r := range ranges {
+		if h.End >= r[0] && h.Start <= r[1] {
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
 // rangeNode sceglie il nodo di cui usare il range: l'intera istruzione per le variabili

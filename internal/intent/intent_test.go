@@ -1,6 +1,9 @@
 package intent
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,17 +12,17 @@ import (
 
 func TestSymbolRangePython(t *testing.T) {
 	src := []byte("def a():\n    return 1\n\ndef b():\n    x = 2\n    return x\n")
-	start, end, ok := SymbolRange("app/x.py", src, "b")
-	if !ok || start != 4 || end != 6 {
-		t.Fatalf("SymbolRange(b) = %d,%d,%v; voluto 4,6,true", start, end, ok)
+	got := SymbolRanges("app/x.py", src, "b")
+	if len(got) != 1 || got[0] != [2]int{4, 6} {
+		t.Fatalf("SymbolRanges(b) = %v; voluto [[4 6]]", got)
 	}
 }
 
 func TestSymbolRangeTSX(t *testing.T) {
 	src := []byte("import { useState } from 'react'\n\nexport default function Cart({ items }) {\n  return <div />\n}\n")
-	start, end, ok := SymbolRange("src/Cart.tsx", src, "Cart")
-	if !ok || start != 3 || end != 5 {
-		t.Fatalf("SymbolRange(Cart) = %d,%d,%v; voluto 3,5,true", start, end, ok)
+	got := SymbolRanges("src/Cart.tsx", src, "Cart")
+	if len(got) != 1 || got[0] != [2]int{3, 5} {
+		t.Fatalf("SymbolRanges(Cart) = %v; voluto [[3 5]]", got)
 	}
 }
 
@@ -111,5 +114,74 @@ func TestParseDiffSkipsNoNewlineMarker(t *testing.T) {
 	hs := parseDiff(out)
 	if len(hs) != 1 || hs[0].Text != "-a = 1\n+a = 2" {
 		t.Fatalf("parseDiff = %+v, voluto un hunk con \"-a = 1\\n+a = 2\"", hs)
+	}
+}
+
+func TestSymbolRangeTSTypes(t *testing.T) {
+	src := []byte("export interface Status {\n  ok: boolean\n}\n\ntype Kind = 'a' | 'b'\n\nenum Color {\n  Red,\n  Blue,\n}\n")
+	for name, want := range map[string][2]int{"Status": {1, 3}, "Kind": {5, 5}, "Color": {7, 10}} {
+		if got := SymbolRanges("types.ts", src, name); len(got) != 1 || got[0] != want {
+			t.Errorf("SymbolRanges(%s) = %v; voluto [%v]", name, got, want)
+		}
+	}
+}
+
+func TestSymbolRangeTSMethodQualified(t *testing.T) {
+	src := []byte("class A {\n  run() {}\n}\n\nclass B {\n  run() {}\n}\n")
+	if got := SymbolRanges("svc.ts", src, "B.run"); len(got) != 1 || got[0] != [2]int{6, 6} {
+		t.Fatalf("SymbolRanges(B.run) = %v; voluto [[6 6]]", got)
+	}
+}
+
+// Due metodi omonimi: il simbolo qualificato reclama solo il suo, quello nudo reclama entrambi.
+func TestAssignMethodByQualifiedName(t *testing.T) {
+	dir := t.TempDir()
+	src := "class A:\n    def run(self):\n        return 1\n\nclass B:\n    def run(self):\n        return 2\n"
+	if err := os.WriteFile(filepath.Join(dir, "svc.py"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hunks := []Hunk{{File: "svc.py", Start: 3, End: 3}, {File: "svc.py", Start: 7, End: 7}}
+	cases := []struct {
+		sym                 string
+		claimed, undeclared []int
+	}{
+		{"svc.py::B.run", []int{7}, []int{3}},
+		{"svc.py::A.run", []int{3}, []int{7}},
+		{"svc.py::run", []int{3, 7}, nil},
+	}
+	for _, c := range cases {
+		byIntent, undeclared, err := Assign(dir, hunks, []Intent{{ID: "x", Symbols: []string{c.sym}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := startLines(byIntent["x"]); !slices.Equal(got, c.claimed) {
+			t.Errorf("%s: reclamati %v; voluto %v", c.sym, got, c.claimed)
+		}
+		if got := startLines(undeclared); !slices.Equal(got, c.undeclared) {
+			t.Errorf("%s: non dichiarati %v; voluti %v", c.sym, got, c.undeclared)
+		}
+	}
+}
+
+func startLines(hunks []Hunk) []int {
+	var out []int
+	for _, h := range hunks {
+		out = append(out, h.Start)
+	}
+	return out
+}
+
+// Un symlink a cartella (es. backend/.venv) non ignorato non deve far fallire il giro.
+func TestChangedHunksSkipsSymlinkToDir(t *testing.T) {
+	dir := testutil.NewSampleRepo(t)
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "backend", ".venv")); err != nil {
+		t.Fatal(err)
+	}
+	hunks, err := ChangedHunks(dir, "HEAD")
+	if err != nil {
+		t.Fatalf("ChangedHunks: %v", err)
+	}
+	if !hasFile(hunks, "backend/app/pricing.py") {
+		t.Fatalf("mancano gli hunk della repo: %+v", hunks)
 	}
 }

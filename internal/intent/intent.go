@@ -85,7 +85,17 @@ func ChangedHunks(projectDir, baseRef string) ([]Hunk, error) {
 		if f == "" || workspace.IsToolState(f) {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(projectDir, f))
+		// Lstat: un symlink (a cartella o a file, anche rotto) non è codice di questa repo; git lo
+		// tiene come testo del link, e seguirlo leggerebbe l'hunk da fuori. Lo stesso per le cartelle.
+		p := filepath.Join(projectDir, f)
+		info, err := os.Lstat(p)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(p)
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +113,7 @@ func Assign(projectDir string, hunks []Hunk, intents []Intent) (map[string][]Hun
 		seen := map[int]bool{}
 		for _, sym := range in.Symbols {
 			file, name, hasName := strings.Cut(sym, "::")
-			start, end := 0, 0
+			var ranges [][2]int
 			if hasName {
 				src, err := os.ReadFile(filepath.Join(projectDir, file))
 				if os.IsNotExist(err) {
@@ -112,17 +122,16 @@ func Assign(projectDir string, hunks []Hunk, intents []Intent) (map[string][]Hun
 				if err != nil {
 					return nil, nil, err
 				}
-				s, e, ok := SymbolRange(file, src, name)
-				if !ok {
+				ranges = SymbolRanges(file, src, name)
+				if len(ranges) == 0 {
 					continue
 				}
-				start, end = s, e
 			}
 			for i, h := range hunks {
 				if h.File != file || seen[i] {
 					continue
 				}
-				if hasName && (h.End < start || h.Start > end) {
+				if hasName && !overlaps(h, ranges) {
 					continue
 				}
 				seen[i] = true
