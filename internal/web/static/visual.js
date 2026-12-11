@@ -1,6 +1,8 @@
 // Confronto prima/dopo dei componenti. Per ogni componente e scenario senza risultato carica le due anteprime
 // nascoste, aspetta che #root smetta di cambiare, confronta i due HTML e manda identico o diverso a /api/visual.
-// Se è arrivato almeno un risultato ricarica la pagina una volta: lo stato delle card viene dal server.
+// Se è arrivato almeno un risultato ridisegna la pagina una volta: lo stato delle card viene dal server.
+// Lo script riparte a ogni pagina mostrata da nav (app.js), per questo sta in una funzione.
+(() => {
 
 const LOAD_TIMEOUT_MS = 10000; // ponytail: un'anteprima che non carica viene saltata
 const SETTLE_MS = 120; // intervallo tra due letture di #root
@@ -56,6 +58,7 @@ async function settled(frame) {
   let prev = null;
   for (let i = 0; i < SETTLE_TRIES; i++) {
     await sleep(SETTLE_MS);
+    if (!frame.isConnected) return null; // si è cambiata pagina, l'anteprima non c'è più
     const html = await snapshot(frame);
     if (html !== null && html === prev) return html;
     prev = html;
@@ -89,20 +92,23 @@ function typing() {
   return docs.some((doc) => doc && [...doc.querySelectorAll("textarea")].some((t) => t.value !== ""));
 }
 
-function reloadWhenIdle() {
+function refreshWhenIdle() {
+  if (!dataEl.isConnected) return; // si è cambiata pagina
   if (typing()) {
-    setTimeout(reloadWhenIdle, 3000);
+    setTimeout(refreshWhenIdle, 3000);
     return;
   }
-  location.reload();
+  refresh();
 }
 
 async function run() {
   let posted = false;
   for (const job of jobs) {
+    if (!dataEl.isConnected) return;
     if (await compare(job)) posted = true;
   }
-  if (posted) reloadWhenIdle();
+  if (posted) refreshWhenIdle();
 }
 
 if (jobs.length) run();
+})();

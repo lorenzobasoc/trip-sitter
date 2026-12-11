@@ -110,9 +110,9 @@ func TestPromptShowsKeyHints(t *testing.T) {
 	}
 }
 
-// Una sola funzione per le richieste in app.js; restano fuori solo il long poll della decisione (GET /api/decision).
+// Una sola funzione per le richieste in app.js; restano fuori il long poll della decisione (GET /api/decision) e nav, che scarica le pagine.
 func TestAppJSHasOneRequestFunction(t *testing.T) {
-	if n := strings.Count(readStatic(t, "app.js"), "fetch("); n != 2 {
-		t.Fatalf("app.js chiama fetch %d volte, attese 2 (send e il long poll della decisione)", n)
+	if n := strings.Count(readStatic(t, "app.js"), "fetch("); n != 3 {
+		t.Fatalf("app.js chiama fetch %d volte, attese 3 (request, nav e il long poll della decisione)", n)
 	}
 }

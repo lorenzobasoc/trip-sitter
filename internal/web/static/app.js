@@ -1,6 +1,61 @@
 // Pagine Changes e Recap: selezione delle righe, composer, approvazione del gruppo, decisione del round, commenti nel Recap.
 // Delegazione su document. Tutte le richieste passano da request; se una fallisce il messaggio va nel banner e il testo scritto resta.
 
+// Navigazione senza ricaricare: scarica la pagina resa dal server e sostituisce il body. I listener stanno su document e restano.
+let navSeq = 0;
+let shown = location.pathname + location.search;
+async function nav(url, { push = true, keepScroll = false } = {}) {
+  const seq = ++navSeq;
+  const target = new URL(url, location.href);
+  let res, doc;
+  try {
+    res = await fetch(target);
+    doc = new DOMParser().parseFromString(await res.text(), "text/html");
+  } catch {
+    location.assign(target);
+    return;
+  }
+  if (seq !== navSeq) return; // un clic più recente ha già la precedenza
+  // errori e pagine fuori dalla shell (/fe, caricamento) hanno CSS e script propri: navigazione normale
+  if (!res.ok || !doc.body.classList.contains("app")) {
+    location.assign(target);
+    return;
+  }
+  const y = scrollY;
+  const final = new URL(res.url);
+  final.hash = target.hash;
+  if (push) history.pushState(null, "", final);
+  shown = final.pathname + final.search;
+  document.title = doc.title;
+  document.body.replaceWith(doc.body);
+  const anchored = final.hash && document.getElementById(final.hash.slice(1));
+  if (keepScroll) scrollTo(0, y);
+  else if (anchored) anchored.scrollIntoView();
+  else scrollTo(0, 0);
+  boot();
+  if (document.getElementById("visual-data")) {
+    const script = document.createElement("script"); // gli script del body sostituito non partono da soli
+    script.src = "/static/visual.js";
+    document.body.append(script);
+  }
+}
+
+// refresh ridisegna la pagina corrente dopo una modifica, senza perdere lo scroll.
+const refresh = () => nav(location.href, { push: false, keepScroll: true });
+
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.("a[href]");
+  if (!a || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || a.target) return;
+  const url = new URL(a.href);
+  if (url.origin !== location.origin || url.pathname.startsWith("/fe/")) return;
+  if (url.hash && url.pathname === location.pathname && url.search === location.search) return;
+  e.preventDefault();
+  nav(url);
+});
+addEventListener("popstate", () => {
+  if (location.pathname + location.search !== shown) nav(location.href, { push: false });
+});
+
 // anchor è la riga da cui parte lo shift+clic: { hunk, n }.
 let anchor = null;
 
@@ -76,14 +131,14 @@ function selectLine(ln, extend) {
   form.elements.text.focus();
 }
 
-// sendComposer invia il composer: a successo ricarica la pagina; in caso di errore il testo resta com'è.
+// sendComposer invia il composer: a successo ridisegna la pagina; in caso di errore il testo resta com'è.
 async function sendComposer(form) {
   const btn = form.querySelector('button[type="submit"]');
   const r = await request("POST", "/api/comments", {
     target: { kind: form.dataset.kind, ref: form.dataset.ref },
     text: form.elements.text.value,
   }, btn);
-  if (r.ok) location.reload();
+  if (r.ok) refresh();
 }
 
 // toast mostra un avviso sopra la barra di decisione; label vuota vuol dire senza bottone; tone è ok (predefinito) o error.
@@ -109,7 +164,7 @@ function toast(title, detail, label, onAction, tone = "ok") {
     btn.addEventListener("click", () => onAction(btn));
     el.append(btn);
   }
-  document.querySelector(".toasts").replaceChildren(el);
+  document.querySelector(".toasts")?.replaceChildren(el);
   return el;
 }
 
@@ -127,9 +182,10 @@ async function followDecision(el) {
   try {
     res = await fetch("/api/decision");
   } catch {
-    lost();
+    if (el.isConnected) lost();
     return;
   }
+  if (!el.isConnected) return; // si è cambiata pagina: il Recap lo richiede quando ci si torna
   if (!res.ok) {
     lost();
     return;
@@ -141,7 +197,7 @@ async function followDecision(el) {
     el.querySelector(".toast-detail").textContent = "The agent has the decision.";
     el.querySelector("button").disabled = true;
   } else {
-    location.reload(); // annullata in un'altra scheda: la pagina torna com'era
+    refresh(); // annullata in un'altra scheda: la pagina torna com'era
   }
 }
 
@@ -184,7 +240,7 @@ async function decide(decision, approveUnseen, btn) {
 
 // undoDecision annulla l'approvazione entro la finestra; a successo la pagina torna com'era, con la decisione da prendere.
 async function undoDecision(btn) {
-  if ((await request("POST", "/api/decision/undo", {}, btn)).ok) location.reload();
+  if ((await request("POST", "/api/decision/undo", {}, btn)).ok) refresh();
 }
 
 // deleteComment elimina il commento; il toast con RESTORE sopravvive al ricaricamento grazie a sessionStorage.
@@ -193,7 +249,7 @@ async function deleteComment(row, btn) {
   const text = row.querySelector(".comment-text").textContent;
   if ((await request("DELETE", `/api/comments/${id}`, undefined, btn)).ok) {
     sessionStorage.setItem("toast", JSON.stringify({ id, text }));
-    location.reload();
+    refresh();
   }
 }
 
@@ -204,14 +260,14 @@ function showDeleted() {
   sessionStorage.removeItem("toast");
   const { id, text } = JSON.parse(raw);
   toast("Comment deleted", `“${text}”`, "RESTORE", async (btn) => {
-    if ((await request("POST", `/api/comments/${id}/restore`, {}, btn)).ok) location.reload();
+    if ((await request("POST", `/api/comments/${id}/restore`, {}, btn)).ok) refresh();
   }, "info");
 }
 
 // saveEdit salva il testo modificato di un commento; in caso di errore il testo scritto resta.
 async function saveEdit(form) {
   const r = await request("POST", `/api/comments/${form.closest(".comment-row").dataset.id}`, { text: form.elements.text.value }, form.querySelector('button[type="submit"]'));
-  if (r.ok) location.reload();
+  if (r.ok) refresh();
 }
 
 // dropRule toglie una regola dalla lista; se era l'ultima, la sezione va via.
@@ -253,7 +309,7 @@ document.addEventListener("click", async (e) => {
     }
     case "approve-group": {
       const r = await request("POST", "/api/approve", { group: btn.dataset.group, side: btn.dataset.side, round: Number(btn.dataset.round) }, btn);
-      if (r.ok) location.assign(btn.dataset.next);
+      if (r.ok) nav(btn.dataset.next);
       break;
     }
     case "decide":
@@ -286,7 +342,7 @@ document.addEventListener("click", async (e) => {
       break;
     case "accept-rule": {
       const row = btn.closest(".rule-row");
-      if ((await request("POST", "/api/rules", { endpoint: row.dataset.endpoint, path: row.dataset.path }, btn)).ok) location.reload();
+      if ((await request("POST", "/api/rules", { endpoint: row.dataset.endpoint, path: row.dataset.path }, btn)).ok) refresh();
       break;
     }
     case "dismiss-rule":
@@ -311,11 +367,14 @@ document.addEventListener("submit", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key?.toLowerCase() !== "r" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
-  if (location.pathname !== "/recap") location.assign("/recap");
+  if (location.pathname !== "/recap") nav("/recap");
 });
 
-// Al caricamento: una decisione in attesa riparte dal toast dell'UNDO, un errore di consegna mostra RETRY, altrimenti il toast di un'eliminazione.
-const bar = document.querySelector(".recap");
-if (bar && bar.dataset.pendingSeconds !== "") showDecided(Number(bar.dataset.pendingSeconds));
-else if (bar && bar.dataset.error) failed("approved", bar.dataset.error);
-else if (document.querySelector(".toasts")) showDeleted();
+// A ogni pagina mostrata: una decisione in attesa riparte dal toast dell'UNDO, un errore di consegna mostra RETRY, altrimenti il toast di un'eliminazione.
+function boot() {
+  const bar = document.querySelector(".recap");
+  if (bar && bar.dataset.pendingSeconds !== "") showDecided(Number(bar.dataset.pendingSeconds));
+  else if (bar && bar.dataset.error) failed("approved", bar.dataset.error);
+  else if (document.querySelector(".toasts")) showDeleted();
+}
+boot();
