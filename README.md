@@ -202,6 +202,10 @@ The first round takes about 25 seconds, including the AI reviewer. All state liv
 | `reviewer.command` | `claude -p --output-format json --allowedTools Read,Grep,Glob` | Command that runs the AI reviewer |
 | `reviewer.disabled` | `false` | Turn the AI reviewer off |
 
+## Roadmap
+
+Today trip-sitter supports FastAPI backends and React (Vite) frontends. Support for more frameworks and languages will be added over time.
+
 ## Development
 
 ```bash
