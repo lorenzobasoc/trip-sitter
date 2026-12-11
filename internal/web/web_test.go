@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1321,5 +1323,45 @@ func TestCommentRejectsOtherRound(t *testing.T) {
 	}
 	if open, _ := feedback.Open(stateDir); len(open) != 0 {
 		t.Fatalf("commento salvato su un altro round: %+v", open)
+	}
+}
+
+// Nessun testo sotto 12px nel foglio di stile della review.
+func TestNoTextUnder12px(t *testing.T) {
+	css, err := staticFS.ReadFile("static/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`font(?:-size)?:\s*(\d+)px`).FindAllStringSubmatch(string(css), -1) {
+		if n, _ := strconv.Atoi(m[1]); n < 12 {
+			t.Errorf("font-size %dpx in style.css, minimo 12px", n)
+		}
+	}
+}
+
+// Ogni differenza, segnalazione e hunk non dichiarato si commenta dalla sua card: anche una differenza senza intento.
+func TestEveryItemOffersComment(t *testing.T) {
+	r, stateDir := testRound(t)
+	r.Area.BE = true
+	r.Findings = []reviewer.Finding{{ID: "f001", File: "backend/main.py", Line: 11, Text: "x", Status: "unverified"}}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	var body string
+	for _, page := range []string{"/backend?change=1", "/backend?change=2", "/backend?change=3"} {
+		body += do(t, h, http.MethodGet, page, "").Body.String()
+	}
+	for _, want := range []string{`data-kind="change" data-ref="k1"`, `data-kind="finding" data-ref="f001"`, `data-kind="undeclared" data-ref="backend/main.py:10-12"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("manca il composer %s", want)
+		}
+	}
+}
+
+// Una round il cui solo punto aperto è una differenza in "Not linked to a change" offre il commento su quella differenza.
+func TestNotLinkedChangeOffersComment(t *testing.T) {
+	r := &review.Round{N: 1, Area: workspace.Area{BE: true}, Changes: []model.Change{{Key: "k9", Endpoint: "GET /x", Kind: "changed", Path: "/a", Base: "1", Head: "2", Relevance: "low"}}}
+	h := Handler(t.TempDir(), r, nil, make(chan string, 1))
+	body := do(t, h, http.MethodGet, "/backend", "").Body.String()
+	if !strings.Contains(body, `data-action="open-composer" data-kind="change"`) || !strings.Contains(body, `data-kind="change" data-ref="k9"`) {
+		t.Fatal("la differenza non collegata a nessun intento non offre il commento")
 	}
 }

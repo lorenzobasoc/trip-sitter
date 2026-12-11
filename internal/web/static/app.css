@@ -685,6 +685,18 @@ body.app {
   font-size: 12px;
 }
 
+/* COMMENT di una differenza, una segnalazione o un hunk non dichiarato: stesso formato, a sinistra nella card. */
+.behavior > .btn,
+.problem > .btn,
+.hunk > .btn {
+  align-self: flex-start;
+  height: 34px;
+  padding: 0 16px;
+  font-size: 12px;
+}
+
+.hunk > .btn { margin-top: 8px; }
+
 .change-note {
   margin: 0;
   font-size: 12px;

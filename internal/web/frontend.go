@@ -122,7 +122,7 @@ func componentState(a workspace.Affected, scenarios map[string]bool, total int) 
 var componentLabels = map[string]string{
 	"new":     "+ NEW",
 	"changed": "! LOOKS DIFFERENT",
-	"same":    "✓ NO CHANGE",
+	"same":    "✓ SAME HTML",
 	"pending": "… TO COMPARE",
 }
 
@@ -163,15 +163,13 @@ func componentViews(r *review.Round, fs feState, pv Previews) []compView {
 		case "changed":
 			cv.Count = fmt.Sprintf("%d of %d scenarios differ", diff, len(scen))
 		case "same":
-			cv.Count = fmt.Sprintf("rendered: identical in %d scenarios", len(scen))
+			cv.Count = fmt.Sprintf("same HTML in %d %s", len(scen), plural(len(scen), "scenario"))
 		}
 		switch {
 		case fs.NoScenarios[a.Name]:
 			cv.Scenarios = nil
 			cv.Note = "no scenarios: ask the agent to add fixtures"
 			cv.Count = "no scenarios"
-		case cv.State == "same":
-			cv.Note = "no visual change"
 		case pv[a.Name][1] == "" || !a.New && pv[a.Name][0] == "":
 			cv.Note = "preview not running"
 		}

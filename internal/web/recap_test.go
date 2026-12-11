@@ -194,3 +194,18 @@ func TestRecapAllGoodWhenEverythingApproved(t *testing.T) {
 		t.Fatal("tutto approvato e i test verdi, ma il Recap non dice ALL GOOD")
 	}
 }
+
+// Un commento su un file del frontend va nel lato FRONTEND del Recap, non in BACKEND.
+func TestRecapFrontendFileCommentIsFrontend(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	for _, ref := range []string{cartFile + ":5-6", "backend/pricing.py:3-4"} {
+		if rec := do(t, h, http.MethodPost, "/api/comments", `{"round":1,"target":{"kind":"lines","ref":"`+ref+`"},"text":"x"}`); rec.Code != http.StatusOK {
+			t.Fatalf("POST %s = %d: %s", ref, rec.Code, rec.Body.String())
+		}
+	}
+	d := recapFor(t, r, stateDir)
+	if len(d.Frontend) != 1 || len(d.Backend) != 1 || d.Frontend[0].Where == d.Backend[0].Where {
+		t.Fatalf("frontend = %+v, backend = %+v; voluto un commento per lato", d.Frontend, d.Backend)
+	}
+}

@@ -26,7 +26,7 @@ func TestVerdictConfirmedFindingOpen(t *testing.T) {
 		Findings: []reviewer.Finding{{Status: "confirmed", ConfirmedBy: []string{"m1"}}},
 	}
 	v := ComputeVerdict(r)
-	if v.Level != "not_ready" || !hasReason(v, "1 open confirmed finding") {
+	if v.Level != "not_ready" || !hasReason(v, "1 open confirmed problem") {
 		t.Fatalf("verdict = %+v", v)
 	}
 }
@@ -101,7 +101,7 @@ func TestVerdictFindingNeedsItsOwnApproval(t *testing.T) {
 		Changes:  []model.Change{{Key: "m1", Relevance: "medium", Approved: true}},
 		Findings: []reviewer.Finding{f},
 	}
-	if v := ComputeVerdict(r); v.Level != "not_ready" || !hasReason(v, "1 open confirmed finding") {
+	if v := ComputeVerdict(r); v.Level != "not_ready" || !hasReason(v, "1 open confirmed problem") {
 		t.Fatalf("verdict = %+v", v)
 	}
 }

@@ -65,7 +65,7 @@ func ComputeVerdict(r *Round) Verdict {
 		notReady = append(notReady, count(len(b.High), "unapproved high difference", "unapproved high differences"))
 	}
 	if len(b.Findings) > 0 {
-		notReady = append(notReady, count(len(b.Findings), "open confirmed finding", "open confirmed findings"))
+		notReady = append(notReady, count(len(b.Findings), "open confirmed problem", "open confirmed problems"))
 	}
 	if len(b.Undeclared) > 0 {
 		check = append(check, count(len(b.Undeclared), "undeclared change", "undeclared changes"))

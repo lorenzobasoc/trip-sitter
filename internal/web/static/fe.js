@@ -100,9 +100,12 @@ function lookup(side, selector) {
   });
 }
 
+// before e after sono le parole della UI; base e head restano nei nomi dei lati.
+const sideName = (side) => (side === "base" ? "before" : "after");
+
 function showHTML(side, html) {
   const pre = document.getElementById(`composer-${side}`);
-  pre.textContent = html ?? `(no matching element on ${side})`;
+  pre.textContent = html ?? `(no matching element on ${sideName(side)})`;
   pre.classList.toggle("absent", html == null);
 }
 
@@ -116,7 +119,7 @@ async function comment(side, selector, html) {
   const htmls = { [side]: html, [other]: otherHTML };
   current = { side, selector, htmls };
   const tag = /^<([a-zA-Z0-9-]+)/.exec(html)?.[1] ?? "element";
-  document.getElementById("composer-title").textContent = `Comment on ${tag} · ${side}`;
+  document.getElementById("composer-title").textContent = `Comment on ${tag} · ${sideName(side)}`;
   showHTML("base", htmls.base);
   showHTML("head", htmls.head);
   composer.reset();

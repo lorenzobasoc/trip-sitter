@@ -34,7 +34,7 @@ pre, .mono { font-family: var(--mono); font-size: 12px; }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 
 /* Etichette in maiuscoletto: un solo stile per tutta la pagina. */
-.sc { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+.sc { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
 
 /* Testata */
 .top {
@@ -53,7 +53,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.
 /* Bottoni: testo in maiuscoletto con filetto, come nel mock */
 .btn {
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: .12em;
   text-transform: uppercase;
   color: var(--ink);
@@ -187,7 +187,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.
   width: 18px;
   height: 18px;
   padding: 0;
-  font: 11px/18px system-ui, sans-serif;
+  font: 12px/18px system-ui, sans-serif;
   color: #fff;
   background: var(--rubric);
   border: 0;

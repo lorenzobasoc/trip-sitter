@@ -311,6 +311,10 @@ func TestFEPagesUseBeforeAfterWording(t *testing.T) {
 			t.Errorf("%s: testo base/head ancora visibile", p)
 		}
 	}
+	// Il composer di un elemento dice before/after: base e head restano solo nei dati inviati.
+	if js := do(t, h, http.MethodGet, "/static/fe.js", "").Body.String(); strings.Contains(js, "on ${side}") || strings.Contains(js, "· ${side}") {
+		t.Error("fe.js: il composer dice base/head invece di before/after")
+	}
 }
 
 // Le pagine frontend dicono come si commenta un elemento dell'anteprima.
@@ -377,5 +381,19 @@ func TestPreviewsUpNeedsHeadURL(t *testing.T) {
 		if got := previewsUp(c.pv); got != c.want {
 			t.Errorf("%s: %v, voluto %v", c.name, got, c.want)
 		}
+	}
+}
+
+// Un componente identico in tutti gli scenari resta apribile con il suo confronto, e si dice "same HTML".
+func TestSameComponentStaysOpenable(t *testing.T) {
+	r, stateDir := frontendRound(t)
+	writeFixture(t, stateDir, "Cart", "pieno")
+	h := Handler(stateDir, r, cartPreviews, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/visual", `{"component":"Cart","scenario":"pieno","same":true}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := do(t, h, http.MethodGet, "/frontend?change=1", "").Body.String()
+	if !strings.Contains(body, "/fe/Cart?embed=1") || !strings.Contains(body, "SAME HTML") || strings.Contains(body, "NO CHANGE") {
+		t.Fatal("il componente identico deve restare apribile e dire SAME HTML")
 	}
 }

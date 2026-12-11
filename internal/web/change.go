@@ -38,6 +38,7 @@ type hunkView struct {
 	Approved   bool
 	Lines      []lineView
 	Notes      []noteView // commenti sull'hunk intero o su un intervallo che non finisce su una riga +
+	Kind, Ref  string     // solo hunk non dichiarato: il target del suo commento ("" niente bottone)
 }
 
 type lineView struct {
@@ -54,6 +55,7 @@ type behaviorView struct {
 	Approved                       bool
 	Missed                         bool // il revisore non cita questa change
 	Notes                          []noteView
+	Kind, Ref                      string // target del commento su questa change
 }
 
 type untestedView struct {
@@ -65,6 +67,7 @@ type problemView struct {
 	Title, Text, Where string
 	Approved           bool
 	Notes              []noteView
+	Kind, Ref          string // target del commento su questa segnalazione
 }
 
 // otherRow è un gruppo chiuso sotto la modifica corrente: un link alla sua pagina.
@@ -185,6 +188,9 @@ func hunksOf(g group, open []feedback.Comment) []hunkView {
 		}
 		h := *e.Hunk
 		v := hunkView{File: h.File, Start: h.Start, End: h.End, Approved: e.State == "approved", Notes: notesFor(open, "undeclared", review.HunkRef(h))}
+		if e.Kind == "undeclared" {
+			v.Kind, v.Ref = "undeclared", review.HunkRef(h)
+		}
 		for _, l := range codeLines(h) {
 			v.Lines = append(v.Lines, lineView{codeLine: l})
 		}
@@ -227,6 +233,8 @@ func behaviorOf(e entry, open []feedback.Comment) behaviorView {
 		Approved:  e.State == "approved",
 		Missed:    c.Missed,
 		Notes:     notesFor(open, "change", e.Ref),
+		Kind:      "change",
+		Ref:       e.Ref,
 	}
 }
 
@@ -238,6 +246,8 @@ func problemOf(e entry, open []feedback.Comment) problemView {
 		Where:    fmt.Sprintf("%s:%d · %s", f.File, f.Line, f.SeverityLabel),
 		Approved: e.State == "approved",
 		Notes:    notesFor(open, "finding", e.Ref),
+		Kind:     "finding",
+		Ref:      e.Ref,
 	}
 }
 

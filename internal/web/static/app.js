@@ -234,7 +234,9 @@ document.addEventListener("click", async (e) => {
       selectLine(btn, e.shiftKey);
       break;
     case "open-composer": {
-      const form = btn.closest(".change-frame").querySelector('form[data-kind="intent"]');
+      // il composer è della card in cui sta il bottone: la modifica, una differenza, una segnalazione o un hunk non dichiarato
+      const card = btn.closest(".change-frame, .behavior, .problem, .hunk");
+      const form = card.querySelector(`:scope > form.composer[data-kind="${btn.dataset.kind}"]`);
       form.hidden = false;
       form.elements.text.focus();
       break;
