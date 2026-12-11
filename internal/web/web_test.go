@@ -506,6 +506,54 @@ func TestGroupApprovalKeepsHunkWithLinesComment(t *testing.T) {
 	}
 }
 
+// Un commento di riga ritira l'approvazione di hunk e differenze del gruppo: rimandato indietro, il round dopo le riapre.
+func TestSendBackWithdrawsApprovalOfCommentedLines(t *testing.T) {
+	r, stateDir := linesRound(t)
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := feedback.Add(stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "lines", Ref: "backend/trips.py:36-37"}, Text: "use the time zone"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/decision", `{"round":1,"decision":"sent_back"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("decision = %d: %s", rec.Code, rec.Body.String())
+	}
+	// Round 2 con lo stesso contenuto; il commento è già stato consegnato all'agente, quindi non è più aperto.
+	next, _ := linesRound(t)
+	next.N = 2
+	approved, _ := review.Approved(stateDir)
+	refs, _ := review.ApprovedRefs(stateDir)
+	review.Mark(r, approved, next)
+	next.ApprovedRefs = refs
+	for _, e := range groupAt(pageGroups(next, nil), "A").Entries {
+		if e.State == "approved" {
+			t.Fatalf("voce %s del gruppo A approvata nonostante il commento rimandato indietro", e.Key)
+		}
+	}
+}
+
+// Un commento d'intento tiene tutto il gruppo: approvando il gruppo non si approva niente e il gruppo resta aperto.
+func TestIntentCommentHoldsWholeGroup(t *testing.T) {
+	r, stateDir := linesRound(t)
+	if _, err := feedback.Add(stateDir, feedback.Comment{Round: 1, Target: feedback.Target{Kind: "intent", Ref: "sconto-15"}, Text: "not this way"}); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(stateDir, r, nil, make(chan string, 1))
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"group":"A","side":"backend","round":1}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	apps, _ := review.Approvals(stateDir)
+	refs, _ := review.ApprovedRefs(stateDir)
+	if len(apps)+len(refs) != 0 || r.Changes[0].Approved {
+		t.Fatalf("con commento d'intento non deve approvare niente: approvals=%v refs=%v", apps, refs)
+	}
+	open, _ := feedback.Open(stateDir)
+	if !groupOpen(groupAt(pageGroups(r, open), "A")) {
+		t.Fatalf("il gruppo A con commento d'intento deve restare aperto")
+	}
+}
+
 // Una segnalazione confermata con un commento aperto resta aperta, anche se la change che la prova è approvata.
 func TestConfirmedFindingWithOpenCommentStaysOpen(t *testing.T) {
 	r, stateDir := linesRound(t)

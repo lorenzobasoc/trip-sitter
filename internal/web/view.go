@@ -159,6 +159,13 @@ func buildGroups(r *review.Round, changes []changeView, findings []findingView, 
 		}
 	}
 
+	for i := range gs { // un'approvazione precedente non vale finché c'è un commento aperto che la tiene
+		for j := range gs[i].Entries {
+			if e := &gs[i].Entries[j]; e.State == "approved" && held(gs[i], *e, open) {
+				e.State = "open"
+			}
+		}
+	}
 	for i := range gs {
 		for j := range gs[i].Entries {
 			gs[i].Entries[j].Key = gs[i].Letter + strconv.Itoa(j+1)
@@ -206,6 +213,24 @@ func commented(e entry, open []feedback.Comment) bool {
 		}
 	}
 	return false
+}
+
+// held dice se un commento aperto trattiene la voce: non si approva e si mostra aperta, anche se era approvata.
+// Un commento d'intento tiene tutto il gruppo; un commento di riga tiene il suo hunk e le differenze del gruppo.
+func held(g group, e entry, open []feedback.Comment) bool {
+	if g.Intent != nil && slices.ContainsFunc(open, func(c feedback.Comment) bool {
+		return c.Target.Kind == "intent" && c.Target.Ref == g.Intent.ID
+	}) {
+		return true
+	}
+	if commented(e, open) {
+		return true
+	}
+	return e.Kind == "change" && slices.ContainsFunc(g.Entries, func(h entry) bool {
+		return h.Hunk != nil && slices.ContainsFunc(open, func(c feedback.Comment) bool {
+			return c.Target.Kind == "lines" && linesIn(c.Target.Ref, *h.Hunk)
+		})
+	})
 }
 
 // linesIn dice se il riferimento di righe "file:start-end" sta dentro l'hunk.

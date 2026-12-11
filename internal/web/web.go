@@ -502,14 +502,14 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 
 var errUnknownGroup = errors.New("unknown group")
 
-// groupEntries elenca le Key e le chiavi di approvazione delle voci del gruppo letter di gs che non hanno un commento aperto.
+// groupEntries elenca le Key e le chiavi di approvazione delle voci del gruppo letter di gs che non sono trattenute da un commento aperto.
 func groupEntries(gs []group, letter string, open []feedback.Comment) (keys, refs []string, err error) {
 	i := slices.IndexFunc(gs, func(g group) bool { return g.Letter == letter })
 	if i < 0 {
 		return nil, nil, errUnknownGroup
 	}
 	for _, e := range gs[i].Entries {
-		if commented(e, open) {
+		if held(gs[i], e, open) {
 			continue
 		}
 		if e.Kind == "change" {
@@ -519,6 +519,23 @@ func groupEntries(gs []group, letter string, open []feedback.Comment) (keys, ref
 		}
 	}
 	return keys, refs, nil
+}
+
+// heldEntries elenca le Key e le chiavi di approvazione delle voci trattenute dai commenti aperti: sono le approvazioni che un rinvio ritira.
+func heldEntries(gs []group, open []feedback.Comment) (keys, refs []string) {
+	for _, g := range gs {
+		for _, e := range g.Entries {
+			if !held(g, e, open) {
+				continue
+			}
+			if e.Kind == "change" {
+				keys = append(keys, e.Ref)
+			} else {
+				refs = append(refs, e.Approval)
+			}
+		}
+	}
+	return keys, refs
 }
 
 // approveEntries approva le Key e registra le voci non-change, poi ricalcola le regole proposte; il chiamante tiene s.mu.
@@ -765,6 +782,12 @@ func (s *server) decision(w http.ResponseWriter, req *http.Request) {
 	if body.Decision == "sent_back" {
 		if len(open) == 0 {
 			http.Error(w, "no comments", http.StatusConflict)
+			return
+		}
+		// Un commento non ritira da solo le approvazioni di ciò che tocca: il round dopo quel contenuto è di nuovo da approvare.
+		keys, refs := heldEntries(pageGroups(s.r, open), open)
+		if err := s.revert(keys, refs); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		s.r.Decision = "sent_back"
