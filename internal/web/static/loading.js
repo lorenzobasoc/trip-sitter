@@ -36,6 +36,13 @@
       info.textContent = names[s.state];
     }
     li.append(glyph, label, info);
+    if (s.err) {
+      var msg = document.createElement("p");
+      msg.className = "step-err";
+      msg.setAttribute("role", "alert");
+      msg.textContent = s.err;
+      li.append(msg);
+    }
     if (s.state === "run" && s.total > 0) {
       var track = document.createElement("div");
       track.className = "meter";

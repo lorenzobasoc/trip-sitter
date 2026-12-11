@@ -144,6 +144,7 @@ body.app {
   padding: 0 8px;
   background: var(--bg);
   font: 12px/12px var(--pixel);
+  white-space: nowrap;
   color: var(--c);
 }
 
@@ -264,12 +265,13 @@ body.app {
   color: var(--muted);
 }
 
-.btn[aria-busy="true"] {
+.btn[data-state="loading"] {
   cursor: progress;
-  border-style: dashed;
 }
 
-.btn[aria-invalid="true"] {
+.btn[data-state="error"],
+.btn.primary[data-state="error"] {
+  background: transparent;
   border-color: var(--bad);
   color: var(--bad);
 }
@@ -374,6 +376,15 @@ body.app {
 .caret {
   color: var(--ok);
   font-weight: 700;
+}
+
+/* scorciatoie a destra della riga di prompt */
+.prompt .keys {
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+  white-space: pre;
 }
 
 .cursor {
@@ -1454,3 +1465,107 @@ body.app {
 .comp-chip[data-state="pending"] { --c: var(--review); }
 .comp-chip:hover { color: var(--text); }
 .comp-chip[aria-current="true"] { background: var(--c); border-color: var(--c); color: var(--bg); font-weight: 700; }
+
+/* sotto 760px: barra dei passi compatta, una colonna, azioni fisse in fondo alla pagina */
+@media (max-width: 760px) {
+  .bar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 10px 16px;
+  }
+
+  .ctx {
+    max-width: 100%;
+    height: auto;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .steps {
+    gap: 12px;
+    padding: 16px 16px 4px;
+  }
+
+  .card {
+    min-height: 0;
+    gap: 6px;
+    padding: 14px 10px 10px;
+  }
+
+  .card[aria-current="step"] {
+    padding: 13px 9px 9px;
+  }
+
+  .card-big {
+    font: 14px/14px var(--pixel);
+  }
+
+  .page {
+    display: flex;
+    flex-direction: column;
+    padding: 20px 16px;
+  }
+
+  .heading {
+    display: contents;
+  }
+
+  .actions {
+    order: 99;
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 16px;
+    padding: 12px 0;
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+  }
+
+  .actions .btn {
+    justify-content: center;
+    width: 100%;
+  }
+
+  .change-top {
+    flex-wrap: wrap;
+  }
+
+  .groups,
+  .change-body,
+  .recap,
+  .before-after {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .prompt {
+    height: auto;
+    min-height: 52px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 10px 16px;
+  }
+
+  .decision-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    height: auto;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--bg);
+  }
+
+  .decision-prompt {
+    flex-basis: 100%;
+  }
+
+  .decision-bar .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

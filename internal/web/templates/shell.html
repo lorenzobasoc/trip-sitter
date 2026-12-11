@@ -23,7 +23,7 @@
 {{with .Map}}{{template "map" .}}{{end}}
 {{with .Recap}}{{template "recap" .}}{{end}}
 </main>
-{{with .Recap}}{{template "decision" .}}{{else}}<footer class="prompt"><span class="caret">&gt;</span>{{with $.Prompt}}<span class="prompt-text">{{.}}</span>{{end}}<span class="cursor" aria-hidden="true"></span></footer>{{end}}
+{{with .Recap}}{{template "decision" .}}{{else}}<footer class="prompt"><span class="caret">&gt;</span>{{with $.Prompt}}<span class="prompt-text">{{.}}</span>{{end}}<span class="cursor" aria-hidden="true"></span><span class="keys">TAB next   R recap</span></footer>{{end}}
 <script src="/static/app.js" defer></script>
 {{with .Visual}}<script type="application/json" id="visual-data">{{.}}</script>
 <script src="/static/visual.js" defer></script>{{end}}

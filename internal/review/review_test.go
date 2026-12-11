@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"trip-sitter/internal/config"
 	"trip-sitter/internal/intent"
@@ -331,5 +332,32 @@ func TestRunProgressEmitsStepsInOrder(t *testing.T) {
 	}
 	if last.Total != 3*len(r.Requests) || last.Done != last.Total {
 		t.Fatalf("ultimo replay = %+v, richieste %d (tre passaggi)", last, len(r.Requests))
+	}
+}
+
+// Un backend di head che non parte annulla il giro con un passo "head started" in errore: la pagina di caricamento lo mostra.
+func TestRunProgressReportsHeadStartFailure(t *testing.T) {
+	testutil.RequireDeps(t)
+	dir := testutil.NewSampleRepo(t)
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Backend.Port = freePort(t)
+	cfg.Backend.Start = "sleep 60"
+	cfg.Reviewer.Disabled = true
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var failed Event
+	p := func(e Event) {
+		if e.Err != "" {
+			failed = e
+		}
+	}
+	if _, err := RunProgress(ctx, dir, cfg, testutil.BackendEnv(), p); err == nil {
+		t.Fatal("RunProgress con head che non parte non ha dato errore")
+	}
+	if failed.Step != "head started" || failed.Err == "" {
+		t.Fatalf("evento di errore = %+v, atteso head started con il messaggio", failed)
 	}
 }

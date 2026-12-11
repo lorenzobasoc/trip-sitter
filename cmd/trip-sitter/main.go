@@ -131,6 +131,11 @@ func runReviewCmd(hook bool) error {
 	sess := &liveSession{ctx: ctx, cancel: cancel, dir: dir, stderr: os.Stderr}
 	defer sess.close()
 	err = runReview(ctx, dir, hook, os.Stdin, os.Stdout, os.Stderr, sess)
+	if err != nil && !hook && sess.failed {
+		// Il backend di head non è partito: la pagina di caricamento resta con il messaggio finché non si ferma (Ctrl+C).
+		fmt.Fprintf(os.Stderr, "%v\nla pagina resta aperta con l'errore: Ctrl+C per chiuderla\n", err)
+		<-ctx.Done()
+	}
 	if sess.err != nil {
 		return sess.err
 	}
@@ -173,6 +178,7 @@ type liveSession struct {
 	stderr io.Writer
 	live   *web.Live
 	err    error
+	failed bool // un passo del giro ha riportato un errore: la pagina lo mostra
 }
 
 // start avvia la pagina una volta e apre il browser; true se la pagina è attiva.
@@ -197,6 +203,7 @@ func (s *liveSession) start() bool {
 func (s *liveSession) Progress(e review.Event) {
 	if s.start() {
 		s.live.Progress(e)
+		s.failed = s.failed || e.Err != ""
 	}
 }
 

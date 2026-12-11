@@ -228,6 +228,8 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	}
 	reqs, err := generate(ctx, cfg, projectDir, stateDir, env)
 	if err != nil {
+		// Il backend di head è quello che non parte: il passo "after-code started" porta il messaggio.
+		emit(p, Event{Step: "head started", Err: err.Error()})
 		return err
 	}
 	extra, err := gen.LoadExtra(stateDir)
@@ -261,6 +263,7 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	emit(p, Event{Step: "head started"})
 	head, headOpenAPI, err := sideRun(rctx, cfg, backend.Head, projectDir, reqs, headEnv, logDir)
 	if err != nil {
+		emit(p, Event{Step: "head started", Err: err.Error()})
 		return err
 	}
 	for i := range head {

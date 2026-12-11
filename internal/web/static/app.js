@@ -1,43 +1,55 @@
 // Pagine Changes e Recap: selezione delle righe, composer, approvazione del gruppo, decisione del round, commenti nel Recap.
-// Delegazione su document. Se una richiesta fallisce il messaggio del server va nel banner e il testo scritto resta.
+// Delegazione su document. Tutte le richieste passano da request; se una fallisce il messaggio va nel banner e il testo scritto resta.
 
 // anchor è la riga da cui parte lo shift+clic: { hunk, n }.
 let anchor = null;
 
-function showError(text) {
+// showError mostra il titolo e il messaggio del server nel banner della pagina (role="alert").
+function showError(title, detail) {
   const box = document.querySelector(".error");
   if (!box) return;
-  box.textContent = text;
+  const head = document.createElement("strong");
+  head.textContent = title;
+  const body = document.createElement("span");
+  body.textContent = ` ${detail}`;
+  box.replaceChildren(head, body);
   box.hidden = false;
 }
 
-// send invia una richiesta (JSON se c'è un body); restituisce la risposta, o null se la rete non risponde.
-async function send(method, url, body) {
+// setState porta il bottone nello stato: "" normale, "loading" mentre la richiesta va, "error" con RETRY (un nuovo clic rimanda la richiesta).
+function setState(btn, state) {
+  if (!btn) return;
+  btn.dataset.label ??= btn.textContent;
+  btn.dataset.state = state;
+  btn.disabled = state === "loading";
+  btn.textContent = state === "error" ? "RETRY" : state === "loading" ? "SENDING…" : btn.dataset.label;
+}
+
+// request è l'unica funzione per le richieste della pagina (il long poll della decisione è a parte). Un POST porta sempre il round del giro.
+// Restituisce { ok, status, text }. Un errore mette il bottone in error e mostra il messaggio; un 409 "unseen changes" non è un errore, lo decide chi chiama.
+async function request(method, url, body, btn) {
+  const payload = method === "POST" ? { round: Number(document.body.dataset.round), ...body } : body;
+  setState(btn, "loading");
+  let res;
   try {
-    return await fetch(url, {
+    res = await fetch(url, {
       method,
-      headers: body === undefined ? {} : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: payload === undefined ? {} : { "Content-Type": "application/json" },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
     });
   } catch (err) {
-    showError(`Action failed: ${err.message}`);
-    return null;
+    showError("! Action failed", err.message || "The server did not answer.");
+    setState(btn, "error");
+    return { ok: false, status: 0, text: "" };
   }
-}
-
-// check dice se la risposta è ok; altrimenti mostra il messaggio del server e restituisce false.
-async function check(res) {
-  if (res === null) return false;
-  if (!res.ok) {
-    showError(`Action failed (${res.status}): ${(await res.text()).trim()}`);
-    return false;
+  const text = (await res.text()).trim();
+  if (res.ok || (res.status === 409 && text === "unseen changes")) {
+    setState(btn, "");
+    return { ok: res.ok, status: res.status, text };
   }
-  return true;
-}
-
-// post invia il JSON; a successo restituisce true, altrimenti mostra il messaggio del server e restituisce false.
-async function post(url, body) {
-  return check(await send("POST", url, body));
+  showError(`! Action failed (${res.status})`, text || "The server did not answer.");
+  setState(btn, "error");
+  return { ok: false, status: res.status, text };
 }
 
 // selectLine evidenzia l'intervallo delle righe + e apre il composer dopo l'ultima riga scelta.
@@ -59,23 +71,22 @@ function selectLine(ln, extend) {
   form.elements.text.focus();
 }
 
-// send invia il composer: a successo ricarica la pagina; in caso di errore il testo resta com'è.
+// sendComposer invia il composer: a successo ricarica la pagina; in caso di errore il testo resta com'è.
 async function sendComposer(form) {
   const btn = form.querySelector('button[type="submit"]');
-  btn.disabled = true;
-  const ok = await post("/api/comments", {
-    round: Number(document.body.dataset.round),
+  const r = await request("POST", "/api/comments", {
     target: { kind: form.dataset.kind, ref: form.dataset.ref },
     text: form.elements.text.value,
-  });
-  btn.disabled = false;
-  if (ok) location.reload();
+  }, btn);
+  if (r.ok) location.reload();
 }
 
 // toast mostra un avviso sopra la barra di decisione; label vuota vuol dire senza bottone; tone è ok (predefinito), info o error.
+// Un errore è role="alert".
 function toast(title, detail, label, onAction, tone = "ok") {
   const el = document.createElement("div");
   el.className = `toast is-${tone}`;
+  if (tone === "error") el.setAttribute("role", "alert");
   const text = document.createElement("div");
   const head = document.createElement("p");
   head.className = "toast-title";
@@ -142,13 +153,12 @@ function failed(decision, detail) {
 }
 
 // decide manda la decisione del round, con il numero di round mostrato. approved senza aver guardato tutto chiede conferma (409 "unseen changes").
+// A successo il bottone resta spento: la decisione è presa.
 async function decide(decision, approveUnseen, btn) {
   const bar = document.querySelector(".recap");
-  btn.disabled = true;
-  btn.setAttribute("aria-busy", "true");
-  const res = await send("POST", "/api/decision", { round: Number(bar.dataset.round), decision, approve_unseen: approveUnseen });
-  const text = res ? (await res.text().catch(() => "")).trim() : "";
-  if (res && res.ok) {
+  const r = await request("POST", "/api/decision", { round: Number(bar.dataset.round), decision, approve_unseen: approveUnseen }, btn);
+  if (r.ok) {
+    btn.disabled = true;
     if (decision === "approved") {
       showDecided(Number(bar.dataset.undoSeconds));
     } else {
@@ -156,25 +166,21 @@ async function decide(decision, approveUnseen, btn) {
     }
     return;
   }
-  btn.disabled = false;
-  btn.removeAttribute("aria-busy");
-  if (res && res.status === 409 && text === "unseen changes") {
+  if (r.status === 409 && r.text === "unseen changes") {
     document.querySelector("dialog.confirm").showModal();
-  } else {
-    failed(decision, text || "The server did not answer.");
   }
 }
 
 // undoDecision annulla l'approvazione entro la finestra; a successo la pagina torna com'era, con la decisione da prendere.
 async function undoDecision() {
-  if (await post("/api/decision/undo", {})) location.reload();
+  if ((await request("POST", "/api/decision/undo", {})).ok) location.reload();
 }
 
 // deleteComment elimina il commento; il toast con RESTORE sopravvive al ricaricamento grazie a sessionStorage.
-async function deleteComment(row) {
+async function deleteComment(row, btn) {
   const id = row.dataset.id;
   const text = row.querySelector(".comment-text").textContent;
-  if (await check(await send("DELETE", `/api/comments/${id}`))) {
+  if ((await request("DELETE", `/api/comments/${id}`, undefined, btn)).ok) {
     sessionStorage.setItem("toast", JSON.stringify({ id, text }));
     location.reload();
   }
@@ -187,17 +193,14 @@ function showDeleted() {
   sessionStorage.removeItem("toast");
   const { id, text } = JSON.parse(raw);
   toast("Comment deleted", `“${text}”`, "RESTORE", async () => {
-    if (await post(`/api/comments/${id}/restore`, {})) location.reload();
+    if ((await request("POST", `/api/comments/${id}/restore`, {})).ok) location.reload();
   }, "info");
 }
 
 // saveEdit salva il testo modificato di un commento; in caso di errore il testo scritto resta.
 async function saveEdit(form) {
-  const btn = form.querySelector('button[type="submit"]');
-  btn.disabled = true;
-  const ok = await post(`/api/comments/${form.closest(".comment-row").dataset.id}`, { text: form.elements.text.value });
-  btn.disabled = false;
-  if (ok) location.reload();
+  const r = await request("POST", `/api/comments/${form.closest(".comment-row").dataset.id}`, { text: form.elements.text.value }, form.querySelector('button[type="submit"]'));
+  if (r.ok) location.reload();
 }
 
 // dropRule toglie una regola dalla lista; se era l'ultima, la sezione va via.
@@ -235,15 +238,8 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "approve-group": {
-      btn.disabled = true;
-      btn.setAttribute("aria-busy", "true");
-      const ok = await post("/api/approve", { group: btn.dataset.group, side: btn.dataset.side, round: Number(btn.dataset.round) });
-      if (ok) {
-        location.assign(btn.dataset.next);
-        return;
-      }
-      btn.disabled = false;
-      btn.removeAttribute("aria-busy");
+      const r = await request("POST", "/api/approve", { group: btn.dataset.group, side: btn.dataset.side, round: Number(btn.dataset.round) }, btn);
+      if (r.ok) location.assign(btn.dataset.next);
       break;
     }
     case "decide":
@@ -271,13 +267,11 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "delete-comment":
-      await deleteComment(btn.closest(".comment-row"));
+      await deleteComment(btn.closest(".comment-row"), btn);
       break;
     case "accept-rule": {
       const row = btn.closest(".rule-row");
-      btn.disabled = true;
-      if (await post("/api/rules", { endpoint: row.dataset.endpoint, path: row.dataset.path })) location.reload();
-      else btn.disabled = false;
+      if ((await request("POST", "/api/rules", { endpoint: row.dataset.endpoint, path: row.dataset.path }, btn)).ok) location.reload();
       break;
     }
     case "dismiss-rule":
@@ -296,6 +290,13 @@ document.addEventListener("submit", (e) => {
   if (!form.dataset.kind) return;
   e.preventDefault();
   sendComposer(form);
+});
+
+// R va al Recap. Non si usa dentro un campo di testo, con un tasto modificatore o con una finestra di conferma aperta.
+document.addEventListener("keydown", (e) => {
+  if (e.key?.toLowerCase() !== "r" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  if (e.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+  if (location.pathname !== "/recap") location.assign("/recap");
 });
 
 // Al caricamento: una decisione in attesa riparte dal toast dell'UNDO, un errore di consegna mostra RETRY, altrimenti il toast di un'eliminazione.
