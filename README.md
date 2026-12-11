@@ -19,16 +19,14 @@
 
 When you hand work on a FastAPI + React app to a coding agent, the diff tells you what the agent wrote, not what your app now does. trip-sitter answers the second question. It starts the base and head versions of your app, replays the same requests against both, renders the changed React components side by side, and puts the differences on a single page next to what the agent said it was doing.
 
-**It plugs directly into Claude Code** through a `Stop` hook, a `PostToolUse` hook and an MCP server. When the agent stops, a review round starts. You decide, and the agent receives your feedback.
+**It plugs directly into Claude Code** through a `Stop` hook, two hooks that record the commands the agent runs, and an MCP server. When the agent stops, a review round starts. You decide, and the agent receives your feedback.
 
 Everything runs on your machine. Your code goes only to the Claude API your agent already uses.
 
-## The new review page
-
-> Design preview: a mockup of the redesign now being built, not the page you get today.
+## The review page
 
 <p align="center">
-  <img src=".github/assets/review-change.png" alt="Mockup: one change at a time, with its diff, the before and after behavior and the AI reviewer's note" width="900">
+  <img src=".github/assets/review-change.png" alt="The review page: one change at a time, with its diff, the before and after behavior and your comments" width="900">
   <br><sub>One change at a time: the code, what the app did before and after, and a single button to approve it.</sub>
 </p>
 
@@ -42,11 +40,11 @@ The same requests hit the base and the head backend, and the responses are compa
 | **Medium** | a field was added, SQL queries or outgoing calls changed, a new endpoint appeared |
 | **Low** | the same items in a different order |
 
-Fields that differ even between two runs of the same code (timestamps, generated ids) are filtered out as noise, and after you approve the same difference a few times, trip-sitter proposes a rule to ignore it. Requests are generated from your OpenAPI schema with Schemathesis.
+Fields that differ even between two runs of the same code (current time, random ids) are filtered out as noise, and after you approve the same difference a few times, trip-sitter proposes a rule to ignore it. Requests are generated from your OpenAPI schema with Schemathesis.
 
 ### Components, before and after
 
-Changed React components open on a separate page with the base and the head in two frames, driven by fixture scenarios and the responses recorded in the round. Alt+click an element to comment on it.
+Changed React components are shown with the base and the head in two frames, with your app's global CSS, driven by fixture scenarios and the responses recorded in the round. Each comparison can be opened full width. Alt+click an element to comment on it.
 
 ### Intents and undeclared changes
 
