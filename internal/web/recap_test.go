@@ -124,7 +124,7 @@ func TestRecapNoCommentsSummary(t *testing.T) {
 	r, stateDir := testRound(t)
 	r.Area.BE = true
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approve = %d", rec.Code)
 	}
 	body := do(t, h, http.MethodGet, "/recap", "").Body.String()

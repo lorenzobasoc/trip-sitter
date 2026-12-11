@@ -463,12 +463,12 @@ func (s *server) approve(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, errDecided.Error(), http.StatusConflict)
 		return
 	}
+	if body.Round != s.r.N {
+		http.Error(w, fmt.Sprintf("round %d is not the current round %d", body.Round, s.r.N), http.StatusConflict)
+		return
+	}
 	var keys, refs []string
 	if body.Group != "" {
-		if body.Round != s.r.N {
-			http.Error(w, fmt.Sprintf("round %d is not the current round %d", body.Round, s.r.N), http.StatusConflict)
-			return
-		}
 		if body.Side != sideBackend && body.Side != sideFrontend {
 			http.Error(w, "side must be backend or frontend", http.StatusBadRequest)
 			return

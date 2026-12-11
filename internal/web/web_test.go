@@ -44,6 +44,9 @@ func do(t *testing.T, h http.Handler, method, path, body string) *httptest.Respo
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	if l, ok := h.(*Live); ok { // Live accetta solo il proprio indirizzo come Host
+		req.Host = l.ln.Addr().String()
+	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -51,7 +54,7 @@ func do(t *testing.T, h http.Handler, method, path, body string) *httptest.Respo
 
 func TestApprove(t *testing.T) {
 	r, stateDir := testRound(t)
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"key":"k1"}`)
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"key":"k1","round":1}`)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -66,9 +69,21 @@ func TestApprove(t *testing.T) {
 
 func TestApproveUnknownKey(t *testing.T) {
 	r, stateDir := testRound(t)
-	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"key":"nope"}`)
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"key":"nope","round":1}`)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("approve con key sconosciuta = %d, atteso 404", rec.Code)
+	}
+}
+
+// La forma con key segue il round come quella con group: un'approvazione da una pagina vecchia non passa.
+func TestApproveKeyNeedsRound(t *testing.T) {
+	r, stateDir := testRound(t)
+	rec := do(t, Handler(stateDir, r, nil, make(chan string, 1)), http.MethodPost, "/api/approve", `{"key":"k1"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("approve con key senza round = %d, atteso 409", rec.Code)
+	}
+	if apps, _ := review.Approvals(stateDir); len(apps) != 0 {
+		t.Fatalf("approvato senza round: %v", apps)
 	}
 }
 
@@ -1104,7 +1119,7 @@ func TestApproveMarksAllWithKey(t *testing.T) {
 	r, stateDir := verdictRound(), t.TempDir()
 	r.Changes = append(r.Changes, model.Change{Key: "k1", Endpoint: "POST /checkout", Kind: "changed", Path: "/total", Base: "90", Head: "85", Relevance: "high"})
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1","round":1}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
 	}
 	body := do(t, h, http.MethodGet, "/recap", "").Body.String()
@@ -1123,7 +1138,7 @@ func TestApproveSuggestsRuleInSameRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := Handler(stateDir, r, nil, make(chan string, 1))
-	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1"}`); rec.Code != http.StatusNoContent {
+	if rec := do(t, h, http.MethodPost, "/api/approve", `{"key":"k1","round":2}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
 	}
 	if body := do(t, h, http.MethodGet, "/recap", "").Body.String(); !strings.Contains(body, "PROPOSED RULES") {

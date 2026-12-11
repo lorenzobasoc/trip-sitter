@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -191,5 +192,30 @@ func TestLoadingLabelsAvoidBaseHead(t *testing.T) {
 	}
 	if !strings.Contains(js, "preparing before-code and traffic") || !strings.Contains(js, "after-code started") {
 		t.Error("etichette before/after mancanti in loading.js")
+	}
+}
+
+// Un nome di host che non è il server (DNS rebinding) non arriva né alle pagine né alle API; localhost con la porta sì.
+func TestLiveRejectsForeignHost(t *testing.T) {
+	l := liveAt(t, context.Background(), t.TempDir())
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		req := httptest.NewRequest(method, "/api/decision", strings.NewReader(`{"round":1,"decision":"approved"}`))
+		req.Host = "evil.example"
+		rec := httptest.NewRecorder()
+		l.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s con Host evil.example = %d, atteso 403", method, rec.Code)
+		}
+	}
+	_, port, _ := net.SplitHostPort(l.ln.Addr().String())
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "localhost:" + port
+	rec := httptest.NewRecorder()
+	l.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET con Host localhost:%s = %d, atteso 200", port, rec.Code)
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") {
+		t.Errorf("Content-Security-Policy = %q, atteso frame-ancestors 'self'", csp)
 	}
 }

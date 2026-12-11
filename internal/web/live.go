@@ -86,7 +86,15 @@ func StartLive(ctx context.Context, stateDir string) (*Live, error) {
 func (l *Live) URL() string { return "http://" + l.ln.Addr().String() + "/" }
 
 // ServeHTTP: /api/progress sempre; le altre rotte vanno alla pagina di caricamento, poi alla review.
+// Solo l'indirizzo del server o localhost con la sua porta: un altro nome di host è DNS rebinding. La pagina non si
+// incorpora da altri siti (le anteprime dei componenti sono altre porte e parlano con la pagina via postMessage).
 func (l *Live) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	_, port, _ := net.SplitHostPort(l.ln.Addr().String())
+	if req.Host != l.ln.Addr().String() && req.Host != net.JoinHostPort("localhost", port) {
+		http.Error(w, "forbidden host", http.StatusForbidden)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
 	l.mu.Lock()
 	rv := l.review
 	l.mu.Unlock()
