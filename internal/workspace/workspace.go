@@ -82,7 +82,8 @@ func PrepareBase(projectDir string, cfg config.Config) (string, error) {
 
 // ChangedFiles elenca i file tracciati modificati rispetto a baseRef più i non tracciati.
 func ChangedFiles(projectDir, baseRef string) ([]string, error) {
-	tracked, err := Git(projectDir, "diff", "--name-only", "-z", baseRef)
+	// --no-renames: un componente rinominato con git mv è cancellato sotto il vecchio nome (vedi AffectedComponents).
+	tracked, err := Git(projectDir, "diff", "--name-only", "--no-renames", "-z", baseRef)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +142,7 @@ func Classify(files []string, cfg config.Config) Area {
 // Affected è un componente toccato dal giro: modificato, nuovo (solo in head) o che importa un .ts/.tsx modificato (Via).
 type Affected struct {
 	Name, File, Via string
-	New             bool
+	New, Removed    bool // Removed: il componente esiste in base ma non in head
 }
 
 // importRe cattura i percorsi relativi di import, export from, import() e import 'x'.
@@ -176,16 +177,21 @@ func AffectedComponents(projectDir string, changed, added []string, cfg config.F
 		}
 		return nil
 	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
+	}
+	// Un componente cancellato in head non è più su disco: il giro lo tocca lo stesso, segnato Removed.
+	removed := map[string]bool{}
+	for _, f := range changed {
+		if path.Dir(f) == compRoot && strings.HasSuffix(f, ".tsx") && strings.Count(path.Base(f), ".") == 1 && !slices.Contains(files, f) {
+			files = append(files, f)
+			removed[f] = true
+		}
 	}
 	slices.Sort(files)
 	var out []Affected
 	for _, f := range files {
-		a := Affected{Name: strings.TrimSuffix(path.Base(f), ".tsx"), File: f, New: slices.Contains(added, f)}
+		a := Affected{Name: strings.TrimSuffix(path.Base(f), ".tsx"), File: f, New: slices.Contains(added, f), Removed: removed[f]}
 		switch {
 		case a.New, slices.Contains(changed, f):
 		default:

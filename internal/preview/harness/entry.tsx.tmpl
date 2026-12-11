@@ -1,4 +1,4 @@
-{{.Imports}}
+{{.Styles}}{{.Imports}}
 import { createRoot } from 'react-dom/client';
 import type { ComponentType } from 'react';
 
@@ -210,5 +210,9 @@ if (Component && root) {
   // Overlay e pin sono fuori da #root, quindi le loro modifiche non fanno scattare l'observer.
   new MutationObserver(scheduleRefresh).observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
   createRoot(root).render(<Component {...props} />);
+  requestAnimationFrame(() => window.parent.postMessage({ type: 'ts-ready' }, '*'));
+} else if (root && componentName in components) {
+  // Il componente non esiste in questo lato (cancellato in head): lo dice invece di restare vuoto.
+  root.textContent = `${componentName} is not in this version`;
   requestAnimationFrame(() => window.parent.postMessage({ type: 'ts-ready' }, '*'));
 }

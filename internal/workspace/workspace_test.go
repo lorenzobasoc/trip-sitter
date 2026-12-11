@@ -121,6 +121,55 @@ func TestAffectedNewComponent(t *testing.T) {
 	}
 }
 
+// TestAffectedRemovedComponent: il componente cancellato in head non è su disco, ma il giro lo tocca.
+func TestAffectedRemovedComponent(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"frontend/src/components/Cart.tsx": "export default function Cart() {}\n"})
+	got, err := AffectedComponents(dir, []string{"frontend/src/components/EventLog.tsx"}, nil, feCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		names = append(names, a.Name)
+	}
+	if !slices.Equal(names, []string{"EventLog"}) {
+		t.Fatalf("componenti toccati = %v, voluto [EventLog]", names)
+	}
+	if !got[0].Removed {
+		t.Errorf("EventLog non è segnato Removed: %+v", got[0])
+	}
+}
+
+// TestAffectedRenamedAwayComponent: un componente rinominato con git mv è cancellato sotto il vecchio nome.
+func TestAffectedRenamedAwayComponent(t *testing.T) {
+	dir, _ := sample(t)
+	cmd := exec.Command("git", "mv", "frontend/src/components/Cart.tsx", "frontend/src/components/Renamed.tsx")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git mv: %v\n%s", err, out)
+	}
+	changed, err := ChangedFiles(dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, err := AddedFiles(dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := AffectedComponents(dir, changed, added, feCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		names = append(names, a.Name)
+	}
+	if !slices.Contains(names, "Cart") {
+		t.Errorf("il vecchio nome Cart non è tra i toccati: %v", names)
+	}
+}
+
 func TestAffectedIgnoresNonComponents(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{

@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,6 +81,7 @@ type replayEntry struct {
 }
 
 type harnessData struct {
+	Styles     string
 	Imports    string
 	Components string
 	Scenarios  string
@@ -113,11 +116,16 @@ func WriteHarness(frontendDir string, comps map[string]map[string]Scenario, reco
 
 	var imports, components strings.Builder
 	for i, name := range names {
-		alias := fmt.Sprintf("M%d", i)
-		fmt.Fprintf(&imports, "import * as %s from %s;\n", alias, strconv.Quote("../src/components/"+name))
 		if i > 0 {
 			components.WriteString(",\n")
 		}
+		if !componentFile(frontendDir, name) {
+			// Cancellato in questo lato: un import fallirebbe e vite non servirebbe nemmeno gli altri. Il entry lo dichiara assente.
+			fmt.Fprintf(&components, "  %s: null", strconv.Quote(name))
+			continue
+		}
+		alias := fmt.Sprintf("M%d", i)
+		fmt.Fprintf(&imports, "import * as %s from %s;\n", alias, strconv.Quote("../src/components/"+name))
 		fmt.Fprintf(&components, "  %s: %s.default ?? %s.%s", strconv.Quote(name), alias, alias, name)
 	}
 	componentMap := "{\n" + components.String() + "\n}"
@@ -147,6 +155,7 @@ func WriteHarness(frontendDir string, comps map[string]map[string]Scenario, reco
 		return fmt.Errorf("serializza risposte: %w", err)
 	}
 	data := harnessData{
+		Styles:     globalStyles(frontendDir),
 		Imports:    imports.String(),
 		Components: componentMap,
 		Scenarios:  string(scenarioJSON),
@@ -219,6 +228,43 @@ func Start(ctx context.Context, frontendDir string, port int, logPath string) (*
 		return nil, fmt.Errorf("preview non pronta: %w (log: %s)", err, logPath)
 	}
 	return p, nil
+}
+
+// cssImportRe cattura gli import di CSS senza nome (import './x.css'): quelli sono i CSS globali.
+var cssImportRe = regexp.MustCompile(`(?m)^\s*import\s+['"](\.{1,2}/[^'"]+\.css)['"]`)
+
+// globalStyles importa nel harness i CSS globali del main dell'app, nello stesso ordine; "" se l'app non ne ha.
+func globalStyles(frontendDir string) string {
+	for _, entry := range []string{"main.tsx", "main.jsx", "main.ts", "main.js", "index.tsx", "index.jsx"} {
+		data, err := os.ReadFile(filepath.Join(frontendDir, "src", entry))
+		if err != nil {
+			continue
+		}
+		var b strings.Builder
+		for _, m := range cssImportRe.FindAllStringSubmatch(string(data), -1) {
+			rel := path.Join("src", m[1]) // relativo alla root del frontend
+			if isFile(filepath.Join(frontendDir, filepath.FromSlash(rel))) {
+				fmt.Fprintf(&b, "import %s;\n", strconv.Quote("../"+rel)) // il harness sta in .trip-sitter-preview/
+			}
+		}
+		return b.String()
+	}
+	return ""
+}
+
+// componentFile dice se il componente esiste in src/components con un'estensione che vite risolve.
+func componentFile(frontendDir, name string) bool {
+	for _, ext := range []string{".tsx", ".ts", ".jsx", ".js"} {
+		if isFile(filepath.Join(frontendDir, "src", "components", name+ext)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isFile(file string) bool {
+	info, err := os.Stat(file)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // validComponent restricts names used in static import paths and export references.
