@@ -7,7 +7,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -114,5 +117,24 @@ func TestRunPortInUse(t *testing.T) {
 	_, err = Run(context.Background(), cfg, Head, t.TempDir(), checkoutReqs(), nil, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), strconv.Itoa(port)) {
 		t.Fatalf("errore = %v, voluto la porta %d", err, port)
+	}
+}
+
+func TestRunKeepsUserPythonPath(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 non nel PATH")
+	}
+	mods := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mods, "userlib.py"), []byte("X = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Backend: config.Backend{
+		Dir: ".", Port: freePort(t), ResetDB: "true", Health: "/",
+		Start: "python3 -c 'import userlib' && python3 -m http.server {port} --bind 127.0.0.1",
+	}}
+	env := append(slices.Clone(os.Environ()), "PYTHONPATH="+mods)
+
+	if _, err := Run(context.Background(), cfg, Base, t.TempDir(), nil, env, t.TempDir()); err != nil {
+		t.Fatalf("il PYTHONPATH dell'utente non arriva al backend: %v", err)
 	}
 }

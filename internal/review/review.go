@@ -83,7 +83,7 @@ func emit(p Progress, e Event) {
 }
 
 // Run esegue un giro su projectDir (stato in <projectDir>/.trip-sitter) senza salvarlo.
-// Se il giro tocca il backend: base due volte, head una volta; gli endpoint nuovi non passano dal confronto.
+// Se il giro tocca il backend: base e head due volte ciascuno; gli endpoint nuovi non passano dal confronto.
 func Run(ctx context.Context, projectDir string, cfg config.Config, env []string) (*Round, error) {
 	return RunProgress(ctx, projectDir, cfg, env, nil)
 }
@@ -192,8 +192,16 @@ func HunkRef(h intent.Hunk) string {
 // HunkKey è la chiave di approvazione di un hunk: il riferimento più l'hash del testo, così un contenuto diverso non eredita l'approvazione.
 func HunkKey(h intent.Hunk) string { return HunkRef(h) + ":" + sha(h.Text) }
 
-// FindingKey è la chiave di approvazione di una segnalazione: file e testo (l'ID è posizionale e cambia tra giri).
-func FindingKey(f reviewer.Finding) string { return sha(f.File + "|" + f.Text) }
+// FindingKey è la chiave di approvazione di una segnalazione: file, riga e prove (le change che la confermano).
+// Il testo non entra: il revisore lo riscrive a ogni giro. Senza prove (non approvabile) resta il testo.
+func FindingKey(f reviewer.Finding) string {
+	if len(f.ConfirmedBy) == 0 {
+		return sha(f.File + "|" + f.Text)
+	}
+	evidence := slices.Clone(f.ConfirmedBy)
+	slices.Sort(evidence)
+	return sha(f.File + "|" + strconv.Itoa(f.Line) + "|" + strings.Join(evidence, ","))
+}
 
 // UntestedKey è la chiave di un endpoint non testato: vale solo per il giro che lo ha visto.
 func UntestedKey(n int, endpoint string) string { return fmt.Sprintf("untested:%d:%s", n, endpoint) }
@@ -241,10 +249,10 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 		return err
 	}
 	reqs = append(reqs, extra...)
-	// Tre passaggi di replay (base, base, head): il conteggio è cumulativo sul totale.
+	// Quattro passaggi di replay (base, base, head, head): il conteggio è cumulativo sul totale.
 	pass := 0
 	rctx := backend.WithReplayProgress(ctx, func(done int) {
-		emit(p, Event{Step: "replay", Done: pass*len(reqs) + min(done, len(reqs)), Total: 3 * len(reqs)})
+		emit(p, Event{Step: "replay", Done: pass*len(reqs) + min(done, len(reqs)), Total: 4 * len(reqs)})
 	})
 
 	logDir := filepath.Join(stateDir, "logs")
@@ -266,6 +274,13 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	pass++
 	emit(p, Event{Step: "head started"})
 	head, headOpenAPI, err := sideRun(rctx, cfg, backend.Head, projectDir, reqs, headEnv, logDir)
+	if err != nil {
+		emit(p, Event{Step: "head started", Err: err.Error()})
+		return err
+	}
+	pass++
+	// La seconda head misura il rumore dei campi nuovi, che la base non ha.
+	head2, _, err := sideRun(rctx, cfg, backend.Head, projectDir, reqs, headEnv, logDir)
 	if err != nil {
 		emit(p, Event{Step: "head started", Err: err.Error()})
 		return err
@@ -300,7 +315,7 @@ func runBackend(ctx context.Context, projectDir, stateDir string, cfg config.Con
 	}
 	noise := diff.NoisePaths(endpoints, base1, base2)
 	maps.Copy(noise, rules.NoiseKeys(stored))
-	changes := diff.Filter(compared, noise)
+	changes := diff.Filter(compared, noise, diff.NoisePaths(endpoints, head, head2))
 
 	r.Requests, r.Base, r.Head = reqs, base1, head
 	r.Changes = append(EndpointChanges(baseTpl, headTpl), changes...)
@@ -338,7 +353,7 @@ func generate(ctx context.Context, cfg config.Config, projectDir, stateDir strin
 	}
 	defer func() { _ = p.Stop() }()
 	serverURL := "http://127.0.0.1:" + strconv.Itoa(cfg.Backend.Port)
-	if err := proc.WaitHTTP(ctx, serverURL+cfg.Backend.Health, 30*time.Second); err != nil {
+	if err := p.WaitHTTP(ctx, serverURL+cfg.Backend.Health, 30*time.Second); err != nil {
 		return nil, fmt.Errorf("head non pronto: %w (log: %s)", err, logPath)
 	}
 	return gen.Generate(ctx, cfg, serverURL, filepath.Join(stateDir, "gen"), env)
@@ -359,11 +374,11 @@ func untested(headTpl []string, endpoints map[string]string) []string {
 	return out
 }
 
-// skipCompare: niente confronto per gli endpoint solo in head (c'è EndpointChanges) e per i metodi non
+// skipCompare: niente confronto per gli endpoint solo in head o solo in base (c'è EndpointChanges) e per i metodi non
 // dichiarati su un path che esiste da un solo lato (404 contro 405 non dice nulla di più).
 func skipCompare(ep, path string, baseTpl, headTpl []string) bool {
 	if slices.Contains(baseTpl, ep) {
-		return false
+		return !slices.Contains(headTpl, ep)
 	}
 	return slices.Contains(headTpl, ep) || hasPath(baseTpl, path) != hasPath(headTpl, path)
 }

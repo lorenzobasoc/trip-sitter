@@ -48,7 +48,7 @@ func TestSuggestSkipsExisting(t *testing.T) {
 func TestNoiseKeysFilters(t *testing.T) {
 	rs := []Rule{{Endpoint: "GET /users", Path: "/*/last_seen", Action: "ignore"}}
 	changes := []model.Change{{Endpoint: "GET /users", Kind: "changed", Path: "/0/last_seen", Base: `"a"`, Head: `"b"`}}
-	if got := diff.Filter(changes, NoiseKeys(rs)); len(got) != 0 {
+	if got := diff.Filter(changes, NoiseKeys(rs), nil); len(got) != 0 {
 		t.Fatalf("la change su /0/last_seen doveva essere filtrata: %+v", got)
 	}
 }

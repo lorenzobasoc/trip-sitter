@@ -65,27 +65,13 @@ func Run(ctx context.Context, cfg config.Config, side Side, sideDir string, reqs
 	logPath := filepath.Join(logDir, string(side)+".log")
 	command := strings.ReplaceAll(cfg.Backend.Start, "{port}", strconv.Itoa(port))
 	p, err := proc.Start(ctx, filepath.Join(sideDir, cfg.Backend.Dir), command,
-		append(slices.Clone(env), "PYTHONPATH="+shim, "TRIP_SITTER_CAPTURE="+capFile), logPath)
+		append(slices.Clone(env), "PYTHONPATH="+withShim(env, shim), "TRIP_SITTER_CAPTURE="+capFile), logPath)
 	if err != nil {
 		return nil, fmt.Errorf("avvio %s: %w (log: %s)", side, err, logPath)
 	}
 
 	baseURL := "http://127.0.0.1:" + strconv.Itoa(port)
-	hctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		select {
-		case <-p.Done():
-			cancel()
-		case <-hctx.Done():
-		}
-	}()
-	if err := proc.WaitHTTP(hctx, baseURL+cfg.Backend.Health, 30*time.Second); err != nil {
-		select {
-		case <-p.Done():
-			err = fmt.Errorf("processo terminato: %v", p.Err())
-		default:
-		}
+	if err := p.WaitHTTP(ctx, baseURL+cfg.Backend.Health, 30*time.Second); err != nil {
 		_ = p.Stop()
 		return nil, fmt.Errorf("backend %s non pronto: %w (log: %s)", side, err, logPath)
 	}
@@ -101,6 +87,20 @@ func Run(ctx context.Context, cfg config.Config, side Side, sideDir string, reqs
 	}
 	capture.Merge(resps, caps)
 	return resps, nil
+}
+
+// withShim antepone lo shim al PYTHONPATH di env (l'ultimo a parità di nome, come per exec): i moduli dell'utente restano importabili.
+func withShim(env []string, shim string) string {
+	existing := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PYTHONPATH="); ok {
+			existing = v
+		}
+	}
+	if existing == "" {
+		return shim
+	}
+	return shim + string(os.PathListSeparator) + existing
 }
 
 type replayKey struct{}

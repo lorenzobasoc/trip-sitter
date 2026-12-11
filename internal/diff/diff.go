@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"trip-sitter/internal/model"
 )
@@ -60,14 +59,17 @@ func NoisePaths(endpoints map[string]string, run1, run2 []model.Response) map[st
 	return noise
 }
 
-func Filter(changes []model.Change, noise map[string]bool) []model.Change {
+// Filter toglie il rumore: noise sono i campi che variano tra due run di base; added i campi assenti in base
+// che variano tra due run di head (un campo nuovo non ha un "prima" da misurare).
+func Filter(changes []model.Change, noise, added map[string]bool) []model.Change {
 	filtered := make([]model.Change, 0, len(changes))
 	for _, change := range changes {
+		key := change.Endpoint + "|" + NormalizePath(change.Path)
 		// shortcut: root reordered changes can be body or query noise, upgrade when Change identifies its source.
-		if (change.Path != "" || change.Kind == "changed") && noise[change.Endpoint+"|"+NormalizePath(change.Path)] {
+		if (change.Path != "" || change.Kind == "changed") && noise[key] {
 			continue
 		}
-		if change.Kind == "changed" && sameShapeString(change.Base, change.Head) {
+		if change.Kind == "added" && added[key] {
 			continue
 		}
 		filtered = append(filtered, change)
@@ -256,44 +258,6 @@ func callIDs(calls []model.Call) []string {
 		ids[i] = call.Method + " " + call.URL
 	}
 	return ids
-}
-
-func sameShapeString(base, head string) bool {
-	baseValue, baseOK := jsonString(base)
-	headValue, headOK := jsonString(head)
-	if !baseOK || !headOK {
-		return false
-	}
-	return (isTimestamp(baseValue) && isTimestamp(headValue)) || (isUUID(baseValue) && isUUID(headValue))
-}
-
-func jsonString(value string) (string, bool) {
-	var decoded string
-	if err := json.Unmarshal([]byte(value), &decoded); err != nil {
-		return "", false
-	}
-	return decoded, true
-}
-
-func isTimestamp(value string) bool {
-	_, err := time.Parse(time.RFC3339Nano, value)
-	return err == nil
-}
-
-func isUUID(value string) bool {
-	if len(value) != 36 {
-		return false
-	}
-	for i, char := range value {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if char != '-' {
-				return false
-			}
-		} else if !strings.ContainsRune("0123456789abcdefABCDEF", char) {
-			return false
-		}
-	}
-	return true
 }
 
 func arrayIndex(segment string) bool {

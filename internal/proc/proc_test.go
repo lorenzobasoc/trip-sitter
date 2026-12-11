@@ -68,3 +68,26 @@ func TestWaitHTTP(t *testing.T) {
 		t.Fatal("WaitHTTP su porta chiusa: nessun errore")
 	}
 }
+
+func TestProcWaitHTTPFailsFastWithOutput(t *testing.T) {
+	p, err := Start(context.Background(), t.TempDir(), "echo 'SyntaxError: boom' >&2; exit 1", os.Environ(), filepath.Join(t.TempDir(), "bad.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := "http://127.0.0.1:" + strconv.Itoa(freeClosedPort(t))
+	start := time.Now()
+	err = p.WaitHTTP(context.Background(), closed, 20*time.Second)
+	if d := time.Since(start); err == nil || d > 5*time.Second || !strings.Contains(err.Error(), "SyntaxError: boom") {
+		t.Fatalf("err = %v dopo %s, voluti l'output del processo subito", err, d)
+	}
+}
+
+func freeClosedPort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}

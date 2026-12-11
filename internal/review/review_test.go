@@ -14,6 +14,7 @@ import (
 	"trip-sitter/internal/config"
 	"trip-sitter/internal/intent"
 	"trip-sitter/internal/model"
+	"trip-sitter/internal/reviewer"
 	"trip-sitter/internal/rules"
 	"trip-sitter/internal/testutil"
 )
@@ -152,7 +153,7 @@ func TestSkipCompare(t *testing.T) {
 		{"POST /users/{id}", "/users/7", true}, // metodo nuovo su path esistente
 		{"DELETE /coupons", "/coupons", true},  // metodo non dichiarato su path nuovo: 404 vs 405
 		{"DELETE /old", "/old", true},          // metodo non dichiarato su path rimosso: 405 vs 404
-		{"GET /old", "/old", false},            // endpoint rimosso: si confronta
+		{"GET /old", "/old", true},             // endpoint rimosso: solo "endpoint removed", niente 404 da ogni richiesta
 		{"GET /users/{id}", "/users/7", false}, // endpoint su entrambi
 		{"DELETE /users/7", "/users/7", false}, // non dichiarato su entrambi: 405 vs 405
 	}
@@ -330,8 +331,8 @@ func TestRunProgressEmitsStepsInOrder(t *testing.T) {
 	if want := []string{"base started", "replay", "head started", "replay"}; !slices.Equal(seq, want) {
 		t.Fatalf("passi = %v, voluti %v", seq, want)
 	}
-	if last.Total != 3*len(r.Requests) || last.Done != last.Total {
-		t.Fatalf("ultimo replay = %+v, richieste %d (tre passaggi)", last, len(r.Requests))
+	if last.Total != 4*len(r.Requests) || last.Done != last.Total {
+		t.Fatalf("ultimo replay = %+v, richieste %d (quattro passaggi)", last, len(r.Requests))
 	}
 }
 
@@ -384,5 +385,35 @@ func TestRunPassesBackendEnv(t *testing.T) {
 	got, err := os.ReadFile(out)
 	if err != nil || strings.TrimSpace(string(got)) != "fixture" {
 		t.Fatalf("SOURCE = %q (%v), atteso fixture", got, err)
+	}
+}
+
+// Un backend di head che muore all'avvio (errore di sintassi) dà subito il suo output, senza aspettare la porta.
+func TestGenerateFailsFastWhenHeadExits(t *testing.T) {
+	cfg := config.Config{Backend: config.Backend{
+		Dir: ".", Port: freePort(t), ResetDB: "true", Health: "/",
+		Start: "echo 'SyntaxError: boom' >&2; exit 1",
+	}}
+	start := time.Now()
+	_, err := generate(context.Background(), cfg, t.TempDir(), t.TempDir(), os.Environ())
+	if d := time.Since(start); err == nil || d > 5*time.Second || !strings.Contains(err.Error(), "SyntaxError: boom") {
+		t.Fatalf("err = %v dopo %s, voluti l'output del processo subito", err, d)
+	}
+}
+
+// La chiave di una segnalazione confermata non dipende dal testo, che il revisore riscrive a ogni giro.
+func TestFindingKeyIgnoresRewrittenText(t *testing.T) {
+	f := reviewer.Finding{File: "backend/pricing.py", Line: 15, Text: "the rate is fetched on every call", Status: "confirmed", ConfirmedBy: []string{"k1"}}
+	rewritten := f
+	rewritten.Text = "the cache does not hold across calls to /rate"
+	if FindingKey(rewritten) != FindingKey(f) {
+		t.Fatal("una riscrittura del testo cambia la chiave: l'approvazione si perde")
+	}
+	otherEvidence := f
+	otherEvidence.ConfirmedBy = []string{"k2"}
+	moved := f
+	moved.Line = 40
+	if FindingKey(otherEvidence) == FindingKey(f) || FindingKey(moved) == FindingKey(f) {
+		t.Fatal("segnalazioni con altra prova o altra riga hanno la stessa chiave")
 	}
 }

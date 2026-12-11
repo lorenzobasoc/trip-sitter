@@ -126,18 +126,19 @@ func TestNoiseAndShape(t *testing.T) {
 
 	base := response("r001", 200, `[{"id":"`+id1+`","last_seen":"2026-01-01T10:00:00Z","created_at":"2026-01-01T10:00:00Z"}]`)
 	head := response("r001", 200, `[{"id":"`+id2+`","last_seen":"2026-01-02T10:00:00Z","created_at":"01/01/2026"}]`)
-	filtered := Filter(Compare("GET /users", base, head), noise)
+	filtered := Filter(Compare("GET /users", base, head), noise, nil)
 	if len(filtered) != 1 || filtered[0].Path != "/0/created_at" {
 		t.Fatalf("noise/shape filter got %+v", filtered)
 	}
-	if changes := Compare("GET /users", response("r004", 200, `[{"id":"`+id1+`"}]`), response("r004", 200, `[{"id":"`+id2+`"}]`)); len(Filter(changes, nil)) != 0 {
-		t.Fatalf("UUID-only change was not filtered: %+v", Filter(changes, nil))
+	// Un UUID o un timestamp stabile sul base e diverso sulla head è una differenza reale.
+	if changes := Compare("GET /users", response("r004", 200, `[{"id":"`+id1+`"}]`), response("r004", 200, `[{"id":"`+id2+`"}]`)); len(Filter(changes, nil, nil)) != 1 {
+		t.Fatalf("UUID change on a field stable on base was filtered: %+v", Filter(changes, nil, nil))
 	}
 
-	timestampBase := response("r003", 200, `{"created_at":"2026-01-01T10:00:00Z"}`)
-	timestampHead := response("r003", 200, `{"created_at":"2026-01-02T10:00:00Z"}`)
-	if filtered := Filter(Compare("GET /users", timestampBase, timestampHead), nil); len(filtered) != 0 {
-		t.Fatalf("timestamp-only change was not filtered: %+v", filtered)
+	timestampBase := response("r003", 200, `{"built_at":"2026-01-01T10:00:00Z"}`)
+	timestampHead := response("r003", 200, `{"built_at":"2027-01-01T10:00:00Z"}`)
+	if filtered := Filter(Compare("GET /users", timestampBase, timestampHead), nil, nil); len(filtered) != 1 {
+		t.Fatalf("timestamp change on a field stable on base was filtered: %+v", filtered)
 	}
 }
 
@@ -156,7 +157,7 @@ func TestFilterBodyNoisePreservesMetadata(t *testing.T) {
 	head.Status = 500
 	head.Queries = []string{"SELECT extra"}
 	head.Calls = []model.Call{{Method: "GET", URL: "http://localhost/rate"}}
-	filtered := Filter(Compare("GET /items", base, head), noise)
+	filtered := Filter(Compare("GET /items", base, head), noise, nil)
 	for _, kind := range []string{"status", "queries", "calls"} {
 		found := false
 		for _, change := range filtered {
@@ -172,7 +173,7 @@ func TestFilterBodyNoisePreservesMetadata(t *testing.T) {
 	base.Queries = []string{"SELECT a", "SELECT b"}
 	head = base
 	head.Queries = []string{"SELECT b", "SELECT a"}
-	filtered = Filter(Compare("GET /items", base, head), noise)
+	filtered = Filter(Compare("GET /items", base, head), noise, nil)
 	if len(filtered) != 1 || filtered[0].Kind != "reordered" {
 		t.Fatalf("body noise hid query reorder: noise=%v changes=%+v", noise, filtered)
 	}
@@ -186,7 +187,7 @@ func TestFilterBodyNoisePreservesMetadata(t *testing.T) {
 	textHead.Status = 500
 	textHead.Queries = []string{"SELECT 2"}
 	textHead.Calls = []model.Call{{Method: "GET", URL: "/health"}}
-	filtered = Filter(Compare("GET /items", textBase, textHead), textNoise)
+	filtered = Filter(Compare("GET /items", textBase, textHead), textNoise, nil)
 	for _, kind := range []string{"status", "queries", "calls"} {
 		found := false
 		for _, change := range filtered {
@@ -240,4 +241,21 @@ func TestCompareArraysAndJSONPointers(t *testing.T) {
 			t.Fatalf("unexpected pointer or rounded integer: %+v", changes)
 		}
 	})
+}
+
+// Un campo nuovo in head che cambia a ogni run (now, id casuale) è rumore, misurato sulla head.
+func TestAddedVolatileFieldIsNoise(t *testing.T) {
+	endpoints := map[string]string{"r001": "GET /items"}
+	base := response("r001", 200, `{"a":1}`)
+	added := NoisePaths(endpoints, []model.Response{response("r001", 200, `{"a":1,"now":"t1"}`)}, []model.Response{response("r001", 200, `{"a":1,"now":"t2"}`)})
+	if filtered := Filter(Compare("GET /items", base, response("r001", 200, `{"a":1,"now":"t1"}`)), nil, added); len(filtered) != 0 {
+		t.Fatalf("volatile added field shown: %+v", filtered)
+	}
+
+	// Un campo presente in base e stabile lì, diverso in head, resta una differenza anche se varia in head.
+	base = response("r001", 200, `{"v":"x"}`)
+	added = NoisePaths(endpoints, []model.Response{response("r001", 200, `{"v":"t1"}`)}, []model.Response{response("r001", 200, `{"v":"t2"}`)})
+	if filtered := Filter(Compare("GET /items", base, response("r001", 200, `{"v":"t1"}`)), nil, added); len(filtered) != 1 {
+		t.Fatalf("changed field hidden by head noise: %+v", filtered)
+	}
 }
