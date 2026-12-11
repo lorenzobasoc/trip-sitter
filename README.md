@@ -205,8 +205,9 @@ The first round takes about 25 seconds, including the AI reviewer. All state liv
 trip-sitter is early. It has been validated end to end on a sample FastAPI + React app and not yet on a real project.
 
 - Supported stack: FastAPI backend and React (Vite) frontend.
-- The verdict (not ready, check, ready) is shown but does not block the agent's `Stop`. Its rules are provisional.
-- The review page is in Italian for now. English is planned.
+- The review page is in English. You approve each change on its own, or a whole intent group. The round is decided once, on the Recap: SEND BACK when comments are open, APPROVE ROUND when there are none. APPROVE ROUND can be undone for 10 seconds, before the agent gets the decision.
+- The verdict (not ready, check, ready) is one line on the Recap. It does not block the agent's `Stop`, and its rules are provisional.
+- Known limit: affected components are found from relative imports only (`./` and `../`). Path aliases such as `@/` and re-exports are not resolved, so a component that reaches a change only through them is not listed.
 - One review page per machine: the page listens on a fixed port, so two projects cannot be reviewed at the same time yet.
 
 ## Development

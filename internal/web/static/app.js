@@ -86,7 +86,7 @@ async function sendComposer(form) {
   if (r.ok) location.reload();
 }
 
-// toast mostra un avviso sopra la barra di decisione; label vuota vuol dire senza bottone; tone è ok (predefinito), info o error.
+// toast mostra un avviso sopra la barra di decisione; label vuota vuol dire senza bottone; tone è ok (predefinito) o error.
 // Un errore è role="alert".
 function toast(title, detail, label, onAction, tone = "ok") {
   const el = document.createElement("div");

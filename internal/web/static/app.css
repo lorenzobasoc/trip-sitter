@@ -44,6 +44,10 @@ html {
   color-scheme: dark;
 }
 
+/* Titoli bilanciati, paragrafi senza una parola sola all'ultima riga. */
+h1, h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+
 body.app {
   margin: 0;
   min-height: 100vh;
@@ -783,6 +787,8 @@ body.app {
   background: rgba(57, 255, 107, 0.12);
   color: var(--ok);
 }
+/* Il numero di riga è --muted, che sul verde del "+" scende sotto 4.5:1: qui usa il testo. */
+.code-line[data-mark="+"] .ln { color: var(--text); }
 
 .code-line[data-mark="-"] {
   background: rgba(255, 90, 90, 0.14);
@@ -1333,8 +1339,6 @@ body.app {
   background: var(--panel);
 }
 
-.toast.is-info { border-color: var(--title); }
-.toast.is-info .toast-title { color: var(--title); }
 .toast.is-error { border-color: var(--bad); }
 .toast.is-error .toast-title { color: var(--bad); }
 
@@ -1417,6 +1421,7 @@ body.app {
 .comp-card[data-state="pending"] { --m: var(--review); }
 .comp-card:hover { background: var(--panel-active); }
 .comp-card[aria-current="true"] {
+  --muted: var(--text); /* sul fondo tinto il muted scende sotto 4.5:1 */
   border: 3px solid var(--m);
   background: color-mix(in srgb, var(--m) 18%, var(--bg));
   box-shadow: 0 0 28px color-mix(in srgb, var(--m) 40%, transparent);
