@@ -190,6 +190,7 @@ The first round takes about 25 seconds, including the AI reviewer. All state liv
 | `backend.dir` | | Backend folder, also used to tell backend changes from frontend ones |
 | `backend.start` | | Command that starts the backend; `{port}` is replaced |
 | `backend.reset_db` | none | Command run in `backend.dir` to reset the database |
+| `backend.env` | none | Environment variables for the backend, overriding yours. Use it to pin a fixed data source, so live data does not show up as differences |
 | `backend.health` | `/health` | Health check path |
 | `backend.openapi` | `/openapi.json` | OpenAPI schema path |
 | `backend.port` | `18080` | Backend port |

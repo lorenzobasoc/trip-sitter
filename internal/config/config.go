@@ -23,13 +23,15 @@ type Reviewer struct {
 }
 
 type Backend struct {
-	Dir         string `json:"dir"`          // "backend": è anche il prefisso per lo smistamento
-	Start       string `json:"start"`        // "uvicorn app.main:app --port {port}"
-	ResetDB     string `json:"reset_db"`     // "python seed.py", eseguito in Dir
-	Health      string `json:"health"`       // "/health"
-	OpenAPI     string `json:"openapi"`      // "/openapi.json"
-	Port        int    `json:"port"`         // default 18080
-	MaxExamples int    `json:"max_examples"` // default 5
+	Dir string `json:"dir"` // "backend": è anche il prefisso per lo smistamento
+	// Env: variabili per reset_db, avvio e generazione; vincono sull'ambiente. Es. una sorgente dati fissa, non quella viva.
+	Env         map[string]string `json:"env"`
+	Start       string            `json:"start"`        // "uvicorn app.main:app --port {port}"
+	ResetDB     string            `json:"reset_db"`     // "python seed.py", eseguito in Dir
+	Health      string            `json:"health"`       // "/health"
+	OpenAPI     string            `json:"openapi"`      // "/openapi.json"
+	Port        int               `json:"port"`         // default 18080
+	MaxExamples int               `json:"max_examples"` // default 5
 }
 
 type Frontend struct {

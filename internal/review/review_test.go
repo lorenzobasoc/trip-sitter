@@ -361,3 +361,28 @@ func TestRunProgressReportsHeadStartFailure(t *testing.T) {
 		t.Fatalf("evento di errore = %+v, atteso head started con il messaggio", failed)
 	}
 }
+
+// backend.env arriva ai comandi del backend e vince sull'ambiente di chi lancia il giro.
+func TestRunPassesBackendEnv(t *testing.T) {
+	dir := newRepo(t)
+	if err := os.MkdirAll(filepath.Join(dir, "backend"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "backend", "app.py"), []byte("x = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "env.txt")
+	cfg := config.Config{BaseRef: "HEAD", Reviewer: config.Reviewer{Disabled: true}, Backend: config.Backend{
+		Dir: "backend", Port: freePort(t), Env: map[string]string{"SOURCE": "fixture"},
+		// reset_db gira prima dell'avvio: scrive la variabile, poi fallisce e ferma il giro senza servire un backend vero.
+		ResetDB: `echo "$SOURCE" > ` + out + `; exit 1`,
+	}}
+
+	if _, err := Run(context.Background(), dir, cfg, append(os.Environ(), "SOURCE=live")); err == nil {
+		t.Fatal("atteso l'errore di reset_db")
+	}
+	got, err := os.ReadFile(out)
+	if err != nil || strings.TrimSpace(string(got)) != "fixture" {
+		t.Fatalf("SOURCE = %q (%v), atteso fixture", got, err)
+	}
+}

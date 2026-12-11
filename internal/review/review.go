@@ -95,6 +95,10 @@ func RunProgress(ctx context.Context, projectDir string, cfg config.Config, env 
 		return nil, err
 	}
 	stateDir := filepath.Join(projectDir, ".trip-sitter")
+	env = slices.Clone(env)
+	for k, v := range cfg.Backend.Env {
+		env = append(env, k+"="+v) // a parità di nome vince l'ultima
+	}
 	files, err := workspace.ChangedFiles(projectDir, cfg.BaseRef)
 	if err != nil {
 		return nil, err
