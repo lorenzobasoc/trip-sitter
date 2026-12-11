@@ -37,10 +37,32 @@ func TestBackendStartFailureShowsMessage(t *testing.T) {
 	if err := json.Unmarshal([]byte(do(t, l, http.MethodGet, "/api/progress", "").Body.String()), &body); err != nil {
 		t.Fatal(err)
 	}
+	found := false
 	for _, s := range body.Steps {
-		if s.Step == "head started" && (s.State != "fail" || s.Err != msg) {
-			t.Fatalf("head started = %+v, atteso fail con l'errore del backend", s)
+		if s.Step == "head started" {
+			found = true
+			if s.State != "fail" || s.Err != msg {
+				t.Fatalf("head started = %+v, atteso fail con l'errore del backend", s)
+			}
 		}
+	}
+	if !found {
+		t.Fatal("passo \"head started\" non trovato in /api/progress")
+	}
+}
+
+// Un backend di head che cade dopo il primo passo di replay del lato head: il replay ha già chiuso "head started",
+// ma l'errore deve arrivare lo stesso e restare sul passo.
+func TestHeadErrorAfterReplayStaysOnStep(t *testing.T) {
+	const msg = "head non pronto: connection refused"
+	l := liveAt(t, context.Background(), t.TempDir())
+	l.Progress(review.Event{Step: "base started"})
+	l.Progress(review.Event{Step: "replay", Done: 3, Total: 9})
+	l.Progress(review.Event{Step: "head started"})
+	l.Progress(review.Event{Step: "replay", Done: 4, Total: 9})
+	l.Progress(review.Event{Step: "head started", Err: msg})
+	if st := stepStates(t, l)["head started"]; st != "fail" {
+		t.Fatalf("head started = %q dopo l'errore, atteso fail", st)
 	}
 }
 

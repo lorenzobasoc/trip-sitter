@@ -123,7 +123,8 @@ func (l *Live) Progress(e review.Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	i := slices.IndexFunc(l.steps, func(s step) bool { return s.Step == e.Step })
-	if i < 0 || l.steps[i].State == "done" {
+	// Un passo fatto non torna in corsa, ma un errore arriva anche su un passo già chiuso dal replay.
+	if i < 0 || (l.steps[i].State == "done" && e.Err == "") {
 		return
 	}
 	switch e.Step {

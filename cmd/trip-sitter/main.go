@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -131,10 +132,15 @@ func runReviewCmd(hook bool) error {
 	sess := &liveSession{ctx: ctx, cancel: cancel, dir: dir, stderr: os.Stderr}
 	defer sess.close()
 	err = runReview(ctx, dir, hook, os.Stdin, os.Stdout, os.Stderr, sess)
-	if err != nil && !hook && sess.failed {
-		// Il backend di head non è partito: la pagina di caricamento resta con il messaggio finché non si ferma (Ctrl+C).
-		fmt.Fprintf(os.Stderr, "%v\nla pagina resta aperta con l'errore: Ctrl+C per chiuderla\n", err)
-		<-ctx.Done()
+	if err != nil && sess.failed {
+		if hook {
+			// La pagina fa polling ogni 300ms: il server resta su per un secondo, così l'errore arriva prima della chiusura.
+			time.Sleep(time.Second)
+		} else {
+			// Il backend di head non è partito: la pagina di caricamento resta con il messaggio finché non si ferma (Ctrl+C).
+			fmt.Fprintf(os.Stderr, "%v\nla pagina resta aperta con l'errore: Ctrl+C per chiuderla\n", err)
+			<-ctx.Done()
+		}
 	}
 	if sess.err != nil {
 		return sess.err

@@ -14,35 +14,40 @@ function showError(title, detail) {
   body.textContent = ` ${detail}`;
   box.replaceChildren(head, body);
   box.hidden = false;
+  box.scrollIntoView({ block: "nearest" });
 }
 
 // setState porta il bottone nello stato: "" normale, "loading" mentre la richiesta va, "error" con RETRY (un nuovo clic rimanda la richiesta).
+// Le etichette sono quelle del disegno: primario "◌ SENDING…", secondario "◌ SAVING…", errore "↻ RETRY".
 function setState(btn, state) {
   if (!btn) return;
   btn.dataset.label ??= btn.textContent;
   btn.dataset.state = state;
   btn.disabled = state === "loading";
-  btn.textContent = state === "error" ? "RETRY" : state === "loading" ? "SENDING…" : btn.dataset.label;
+  const busy = btn.classList.contains("primary") ? "◌ SENDING…" : "◌ SAVING…";
+  btn.textContent = state === "error" ? "↻ RETRY" : state === "loading" ? busy : btn.dataset.label;
 }
 
 // request è l'unica funzione per le richieste della pagina (il long poll della decisione è a parte). Un POST porta sempre il round del giro.
 // Restituisce { ok, status, text }. Un errore mette il bottone in error e mostra il messaggio; un 409 "unseen changes" non è un errore, lo decide chi chiama.
 async function request(method, url, body, btn) {
   const payload = method === "POST" ? { round: Number(document.body.dataset.round), ...body } : body;
+  const box = document.querySelector(".error");
+  if (box) box.hidden = true;
   setState(btn, "loading");
-  let res;
+  let res, text;
   try {
     res = await fetch(url, {
       method,
       headers: payload === undefined ? {} : { "Content-Type": "application/json" },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     });
+    text = (await res.text()).trim();
   } catch (err) {
     showError("! Action failed", err.message || "The server did not answer.");
     setState(btn, "error");
     return { ok: false, status: 0, text: "" };
   }
-  const text = (await res.text()).trim();
   if (res.ok || (res.status === 409 && text === "unseen changes")) {
     setState(btn, "");
     return { ok: res.ok, status: res.status, text };
@@ -101,7 +106,7 @@ function toast(title, detail, label, onAction, tone = "ok") {
     btn.type = "button";
     btn.className = "btn";
     btn.textContent = label;
-    btn.addEventListener("click", onAction);
+    btn.addEventListener("click", () => onAction(btn));
     el.append(btn);
   }
   document.querySelector(".toasts").replaceChildren(el);
@@ -147,8 +152,8 @@ function lost() {
 
 // failed mostra che la decisione non è arrivata all'agente; RETRY la rimanda, il round è ancora aperto.
 function failed(decision, detail) {
-  toast("! Could not send to the agent", detail, "RETRY", () => {
-    decide(decision, false, document.querySelector('[data-action="decide"]'));
+  toast("! Could not send to the agent", detail, "RETRY", (btn) => {
+    decide(decision, false, btn);
   }, "error");
 }
 
@@ -168,12 +173,14 @@ async function decide(decision, approveUnseen, btn) {
   }
   if (r.status === 409 && r.text === "unseen changes") {
     document.querySelector("dialog.confirm").showModal();
+  } else {
+    failed(decision, r.text || "The server did not answer.");
   }
 }
 
 // undoDecision annulla l'approvazione entro la finestra; a successo la pagina torna com'era, con la decisione da prendere.
-async function undoDecision() {
-  if ((await request("POST", "/api/decision/undo", {})).ok) location.reload();
+async function undoDecision(btn) {
+  if ((await request("POST", "/api/decision/undo", {}, btn)).ok) location.reload();
 }
 
 // deleteComment elimina il commento; il toast con RESTORE sopravvive al ricaricamento grazie a sessionStorage.
@@ -192,8 +199,8 @@ function showDeleted() {
   if (!raw) return;
   sessionStorage.removeItem("toast");
   const { id, text } = JSON.parse(raw);
-  toast("Comment deleted", `“${text}”`, "RESTORE", async () => {
-    if ((await request("POST", `/api/comments/${id}/restore`, {})).ok) location.reload();
+  toast("Comment deleted", `“${text}”`, "RESTORE", async (btn) => {
+    if ((await request("POST", `/api/comments/${id}/restore`, {}, btn)).ok) location.reload();
   }, "info");
 }
 
@@ -230,6 +237,7 @@ document.addEventListener("click", async (e) => {
     }
     case "cancel-composer": {
       const form = btn.closest("form");
+      setState(form.querySelector('button[type="submit"]'), "");
       form.elements.text.value = "";
       form.hidden = true;
       for (const row of form.closest(".hunk")?.querySelectorAll("[data-selected]") ?? []) {
@@ -262,6 +270,7 @@ document.addEventListener("click", async (e) => {
     }
     case "cancel-edit": {
       const row = btn.closest(".comment-row");
+      setState(row.querySelector('.comment-edit button[type="submit"]'), "");
       row.querySelector(".comment-edit").hidden = true;
       row.querySelector(".comment-line").hidden = false;
       break;

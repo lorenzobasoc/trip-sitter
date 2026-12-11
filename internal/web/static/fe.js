@@ -124,10 +124,19 @@ async function comment(side, selector, html) {
   composer.elements.text.focus();
 }
 
+// saveState porta il bottone Save nello stato di app.js: loading mentre va, error con RETRY, "" normale.
+function saveState(btn, state) {
+  btn.dataset.label ??= btn.textContent;
+  btn.dataset.state = state;
+  btn.disabled = state === "loading";
+  btn.textContent = state === "error" ? "↻ RETRY" : state === "loading" ? (btn.classList.contains("primary") ? "◌ SENDING…" : "◌ SAVING…") : btn.dataset.label;
+}
+
 // closeComposer chiude il composer, annulla i lookup in volo e toglie la selezione da entrambi i lati.
 function closeComposer() {
   openSeq++;
   current = null;
+  saveState(composer.querySelector('button[type="submit"]'), "");
   composer.reset();
   composer.hidden = true;
   postBoth({ type: "ts-select", selector: null });
@@ -154,7 +163,7 @@ composer.addEventListener("submit", async (e) => {
   if (!current) return;
   const { side, selector, htmls } = current;
   const save = composer.querySelector('button[type="submit"]');
-  save.disabled = true;
+  saveState(save, "loading");
   const ok = await send("/api/comments", {
     round: Number(document.body.dataset.round),
     target: { kind: "element", ref: [body.dataset.component, body.dataset.scenario, side, selector].join("|") },
@@ -163,7 +172,7 @@ composer.addEventListener("submit", async (e) => {
     head_html: htmls.head ?? "",
     intent_id: body.dataset.intent ?? "",
   });
-  save.disabled = false;
+  saveState(save, ok ? "" : "error");
   if (!ok) return;
   // Salvato: chiudo comunque dopo il refresh, altrimenti un secondo invio duplicherebbe il commento.
   await refresh();

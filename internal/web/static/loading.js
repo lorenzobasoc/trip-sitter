@@ -64,16 +64,21 @@
     list.replaceChildren.apply(list, steps.map(row));
   }
 
-  // stop: il server non risponde più. Il giro non va avanti: si ferma l'animazione e le righe in corso diventano errori.
-  function stop() {
-    chip.textContent = "STOPPED";
+  // stopped: chip, riga di stato e anatra nello stato di errore; le righe in corso diventano errori.
+  function stopped(chipText, message) {
+    chip.textContent = chipText;
     chip.parentElement.classList.add("bad");
     duck.style.animationPlayState = "paused";
-    status.textContent = "trip-sitter has stopped: run the review again";
+    status.textContent = message;
     status.classList.add("bad");
     render(last.map(function (s) {
       return s.state === "run" ? Object.assign({}, s, { state: "fail" }) : s;
     }));
+  }
+
+  // stop: il server non risponde più; il giro non va avanti.
+  function stop() {
+    stopped("STOPPED", "trip-sitter has stopped: run the review again");
   }
 
   function poll() {
@@ -87,6 +92,11 @@
         render(p.steps);
         if (p.ready) {
           location.replace("/");
+          return;
+        }
+        // Un passo in errore (un backend che non parte) ferma il giro: la pagina resta con il messaggio, niente altro polling.
+        if (p.steps.some(function (s) { return s.err; })) {
+          stopped("FAILED", "the review did not start: see the step above");
           return;
         }
         setTimeout(poll, 300);

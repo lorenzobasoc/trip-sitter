@@ -269,6 +269,17 @@ body.app {
   cursor: progress;
 }
 
+.btn[data-state="loading"]:disabled {
+  border-color: var(--accent);
+  color: var(--accent);
+  cursor: progress;
+}
+
+.btn.primary[data-state="loading"]:disabled {
+  background: var(--accent);
+  color: var(--bg);
+}
+
 .btn[data-state="error"],
 .btn.primary[data-state="error"] {
   background: transparent;
@@ -1190,6 +1201,8 @@ body.app {
 
 .link:hover { color: var(--title); }
 .link:disabled { color: var(--line); cursor: not-allowed; }
+.link[data-state="loading"] { color: var(--muted); }
+.link[data-state="error"] { color: var(--bad); }
 
 .rule-row {
   display: flex;
@@ -1212,6 +1225,7 @@ body.app {
 
 .rule-row .btn { height: 34px; padding: 0 16px; font-size: 12px; }
 .rule-row .btn[data-action="accept-rule"] { border: 2px solid var(--ok); color: var(--ok); }
+.rule-row .btn[data-action="accept-rule"][data-state="error"] { border-color: var(--bad); color: var(--bad); }
 .rule-row .btn[data-action="dismiss-rule"] { border: 1px solid var(--muted); color: var(--muted); }
 
 .rule-why {
@@ -1517,7 +1531,7 @@ body.app {
     position: sticky;
     bottom: 0;
     z-index: 5;
-    flex-direction: column;
+    flex-direction: column-reverse;
     gap: 8px;
     margin-top: 16px;
     padding: 12px 0;
@@ -1532,6 +1546,10 @@ body.app {
 
   .change-top {
     flex-wrap: wrap;
+  }
+
+  .toasts {
+    bottom: 140px;
   }
 
   .groups,
