@@ -163,7 +163,11 @@ async function decide(decision, approveUnseen, btn) {
   const bar = document.querySelector(".recap");
   const r = await request("POST", "/api/decision", { round: Number(bar.dataset.round), decision, approve_unseen: approveUnseen }, btn);
   if (r.ok) {
-    btn.disabled = true;
+    // Anche il bottone fallito in precedenza (RETRY dal toast): un secondo click farebbe 409 e nasconderebbe UNDO.
+    for (const b of document.querySelectorAll('[data-action="decide"]')) {
+      setState(b, "");
+      b.disabled = true;
+    }
     if (decision === "approved") {
       showDecided(Number(bar.dataset.undoSeconds));
     } else {
