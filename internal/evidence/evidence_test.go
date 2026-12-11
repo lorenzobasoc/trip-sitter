@@ -124,3 +124,40 @@ func TestSinceSkipsCorruptLines(t *testing.T) {
 		t.Fatalf("got %d comandi, err %v", len(got), err)
 	}
 }
+
+// Il payload di PostToolUseFailure non ha tool_response: il campo error è l'output, e il comando è fallito.
+func TestRecordFailedBash(t *testing.T) {
+	dir := t.TempDir()
+	payload := `{"tool_name":"Bash","tool_input":{"command":"./pytest"},"error":"Command exited with non-zero status code 1"}`
+	if err := Record(dir, strings.NewReader(payload)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Since(dir, time.Time{})
+	if err != nil || len(got) != 1 || !strings.Contains(got[0].Stderr, "non-zero status code 1") {
+		t.Fatalf("Since = %+v, %v", got, err)
+	}
+	runs := ParseTests(got)
+	if len(runs) != 1 || runs[0].Tool != "pytest" || runs[0].State != "fail" {
+		t.Fatalf("ParseTests = %+v, atteso pytest fail", runs)
+	}
+}
+
+// Un fallimento dopo un successo dello stesso tool vince: la card Test non resta verde.
+func TestRecordFailureAfterPassIsFail(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{
+		bashPayload(t, "pytest", "42 passed in 8s", ""),
+		`{"tool_name":"Bash","tool_input":{"command":"./pytest"},"error":"Command exited with non-zero status code 1"}`,
+	} {
+		if err := Record(dir, strings.NewReader(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Since(dir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := ParseTests(got); len(runs) != 1 || runs[0].State != "fail" {
+		t.Fatalf("ParseTests = %+v, atteso fail", runs)
+	}
+}

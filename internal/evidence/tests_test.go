@@ -148,3 +148,19 @@ func TestParseJestSuiteFailIsFail(t *testing.T) {
 		}
 	}
 }
+
+// npm test e npm run build contano come tool: senza riepilogo l'esito è quello del comando (exit 0 se registrato).
+func TestParseNpmTestAndBuild(t *testing.T) {
+	if got := one(t, "npm test", "", ""); got != (TestRun{Tool: "npm test", State: "pass"}) {
+		t.Fatalf("npm test senza riepilogo: got %+v, atteso pass", got)
+	}
+	if got := one(t, "npm test", "Tests:       3 failed, 39 passed, 42 total", ""); got.State != "fail" || got.Failed != 3 {
+		t.Fatalf("npm test con jest: got %+v, atteso fail con 3 failed", got)
+	}
+	if got := one(t, "npm run build", "✓ built in 1.2s", ""); got != (TestRun{Tool: "npm run build", State: "pass"}) {
+		t.Fatalf("npm run build: got %+v, atteso pass", got)
+	}
+	if got := one(t, "npm run build", "src/a.ts(3,5): error TS2322: x", ""); got.State != "fail" {
+		t.Fatalf("npm run build con errori tsc: got %+v, atteso fail", got)
+	}
+}

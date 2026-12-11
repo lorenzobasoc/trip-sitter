@@ -37,6 +37,8 @@ var (
 		{"jest", regexp.MustCompile(cmdStart + `jest` + cmdEnd)},
 		{"tsc", regexp.MustCompile(cmdStart + `tsc` + cmdEnd)},
 		{"vite build", regexp.MustCompile(cmdStart + `vite\s+build` + cmdEnd)},
+		{"npm test", regexp.MustCompile(cmdStart + `npm\s+(?:run\s+)?test` + cmdEnd)},
+		{"npm run build", regexp.MustCompile(cmdStart + `npm\s+run\s+build` + cmdEnd)},
 	}
 )
 
@@ -50,6 +52,9 @@ func ParseTests(cmds []Command) []TestRun {
 			continue
 		}
 		run := parseRun(tool, ansiRe.ReplaceAllString(c.Stdout+"\n"+c.Stderr, ""))
+		if c.Failed { // PostToolUseFailure: il comando è uscito con errore, qualunque cosa dica l'output
+			run.State = "fail"
+		}
 		if i := slices.IndexFunc(runs, func(r TestRun) bool { return r.Tool == tool }); i >= 0 {
 			runs[i] = run
 		} else {
@@ -100,6 +105,18 @@ func parseRun(tool, out string) TestRun {
 			run.State = "fail"
 		case strings.Contains(out, "built in"):
 			run.State = "pass"
+		}
+	case "npm test":
+		// Il riepilogo è quello di jest o vitest, se c'è; senza, vale l'exit 0 (il PostToolUse scatta solo su successo).
+		run = parseRun("jest", out)
+		run.Tool = tool
+		if run.State == "unknown" {
+			run.State = "pass"
+		}
+	case "npm run build":
+		run.State = "pass"
+		if strings.Contains(out, "error TS") || strings.Contains(out, "error during build") {
+			run.State = "fail"
 		}
 	}
 	return run

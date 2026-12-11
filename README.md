@@ -89,7 +89,7 @@ trip-sitter review --hook
 # MCP server exposing declare_change and get_review_feedback
 trip-sitter mcp
 
-# Records the commands the agent ran (PostToolUse hook)
+# Records the commands the agent ran, failed ones included (PostToolUse and PostToolUseFailure hooks)
 trip-sitter hook post-tool-use
 ```
 
@@ -126,6 +126,9 @@ trip-sitter init
       { "hooks": [{ "type": "command", "command": "trip-sitter review --hook", "timeout": 1800 }] }
     ],
     "PostToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "trip-sitter hook post-tool-use" }] }
+    ],
+    "PostToolUseFailure": [
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "trip-sitter hook post-tool-use" }] }
     ]
   }

@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"trip-sitter/internal/backend"
 	"trip-sitter/internal/config"
 	"trip-sitter/internal/evidence"
 	"trip-sitter/internal/review"
@@ -74,6 +76,7 @@ func TestInitPrintsSnippets(t *testing.T) {
 		`"Stop"`,
 		"claude mcp add trip-sitter -- trip-sitter mcp",
 		`"PostToolUse"`,
+		`"PostToolUseFailure"`,
 		`"matcher": "Bash"`,
 		`"command": "trip-sitter hook post-tool-use"`,
 	} {
@@ -87,7 +90,7 @@ func TestInitPrintsSnippets(t *testing.T) {
 	if err := json.Unmarshal([]byte(settingsSnippet), &snippet); err != nil {
 		t.Fatalf("lo snippet non è JSON valido: %v", err)
 	}
-	for _, ev := range []string{"Stop", "PostToolUse"} {
+	for _, ev := range []string{"Stop", "PostToolUse", "PostToolUseFailure"} {
 		if _, ok := snippet.Hooks[ev]; !ok {
 			t.Fatalf("lo snippet non contiene %s", ev)
 		}
@@ -213,3 +216,32 @@ type fakeSession struct {
 func (f fakeSession) Progress(review.Event) {}
 
 func (f fakeSession) Serve(r *review.Round) (string, error) { return f.serve(r) }
+
+// Il giro deve fermarsi anche su SIGTERM (il sistema, kill): così le anteprime vanno via con il giro.
+func TestReviewContextCancelsOnSIGTERM(t *testing.T) {
+	ctx, stop := reviewContext()
+	defer stop()
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("SIGTERM non annulla il contesto del giro")
+	}
+}
+
+// Con la config di init, il primo giro non deve eseguire reset_db: senza seed.py fallirebbe.
+func TestInitConfigRunsNoResetDB(t *testing.T) {
+	dir := repoWithCommit(t)
+	if err := os.MkdirAll(filepath.Join(dir, "backend"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.ResetDB(context.Background(), cfg.Backend, dir, os.Environ()); err != nil {
+		t.Fatalf("reset_db della config di init: %v", err)
+	}
+}

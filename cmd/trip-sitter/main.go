@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -28,8 +29,7 @@ const defaultConfig = `{
   "copy_files": [".env"],
   "backend": {
     "dir": "backend",
-    "start": "uvicorn app.main:app --port {port}",
-    "reset_db": "python seed.py"
+    "start": "uvicorn app.main:app --port {port}"
   },
   "frontend": {
     "dir": "frontend",
@@ -51,6 +51,14 @@ const settingsSnippet = `{
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "trip-sitter hook post-tool-use" }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
       {
         "matcher": "Bash",
         "hooks": [
@@ -119,9 +127,14 @@ func projectDir() (string, error) {
 	return filepath.Abs(".")
 }
 
+// reviewContext è annullato da Ctrl+C: chiude la pagina e le anteprime.
+func reviewContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
 // runReviewCmd esegue `review` (o `review --hook`) sulla root del progetto; Ctrl+C chiude la pagina e le anteprime.
 func runReviewCmd(hook bool) error {
-	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	sigCtx, stop := reviewContext()
 	defer stop()
 	ctx, cancel := context.WithCancel(sigCtx)
 	defer cancel()

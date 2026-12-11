@@ -23,6 +23,7 @@ type Command struct {
 	ExitCode *int      `json:"exit_code,omitempty"` // nil se il payload dell'hook non lo riporta
 	Stdout   string    `json:"stdout"`              // ultime 4000 battute
 	Stderr   string    `json:"stderr"`              // ultime 4000 battute
+	Failed   bool      `json:"failed,omitempty"`    // PostToolUseFailure: il comando è uscito con errore; Stderr è il campo error
 }
 
 // hookInput tiene grezzi tool_input e tool_response: la loro forma dipende dal tool.
@@ -30,10 +31,11 @@ type hookInput struct {
 	ToolName     string          `json:"tool_name"`
 	ToolInput    json.RawMessage `json:"tool_input"`
 	ToolResponse json.RawMessage `json:"tool_response"`
+	Error        string          `json:"error"`
 }
 
-// Record legge il payload PostToolUse da payload e, se il tool è Bash, aggiunge il comando a stateDir/commands.jsonl.
-// Gli altri tool non producono nulla.
+// Record legge il payload di PostToolUse (o PostToolUseFailure, senza tool_response) da payload e, se il tool è Bash,
+// aggiunge il comando a stateDir/commands.jsonl. Gli altri tool non producono nulla.
 func Record(stateDir string, payload io.Reader) error {
 	var in hookInput
 	if err := json.NewDecoder(payload).Decode(&in); err != nil {
@@ -48,19 +50,21 @@ func Record(stateDir string, payload io.Reader) error {
 	if err := json.Unmarshal(in.ToolInput, &input); err != nil {
 		return fmt.Errorf("tool_input di Bash: %w", err)
 	}
-	var resp struct {
-		Stdout string `json:"stdout"`
-		Stderr string `json:"stderr"`
+	cmd := Command{Time: time.Now(), Command: input.Command}
+	if in.ToolResponse == nil { // PostToolUseFailure
+		cmd.Failed = true
+		cmd.Stderr = tail(in.Error)
+	} else {
+		var resp struct {
+			Stdout string `json:"stdout"`
+			Stderr string `json:"stderr"`
+		}
+		if err := json.Unmarshal(in.ToolResponse, &resp); err != nil {
+			return fmt.Errorf("tool_response di Bash: %w", err)
+		}
+		cmd.Stdout, cmd.Stderr = tail(resp.Stdout), tail(resp.Stderr)
 	}
-	if err := json.Unmarshal(in.ToolResponse, &resp); err != nil {
-		return fmt.Errorf("tool_response di Bash: %w", err)
-	}
-	line, err := json.Marshal(Command{
-		Time:    time.Now(),
-		Command: input.Command,
-		Stdout:  tail(resp.Stdout),
-		Stderr:  tail(resp.Stderr),
-	})
+	line, err := json.Marshal(cmd)
 	if err != nil {
 		return err
 	}
