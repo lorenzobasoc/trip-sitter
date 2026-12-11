@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="#commands">Commands</a> · <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#configuration">Configuration</a> · <a href="#status">Status</a>
+  <a href="#commands">Commands</a> · <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#configuration">Configuration</a>
 </p>
 
 # trip-sitter
@@ -201,16 +201,6 @@ The first round takes about 25 seconds, including the AI reviewer. All state liv
 | `frontend.ports` | `[18101, 18102]` | Preview ports for base and head |
 | `reviewer.command` | `claude -p --output-format json --allowedTools Read,Grep,Glob` | Command that runs the AI reviewer |
 | `reviewer.disabled` | `false` | Turn the AI reviewer off |
-
-## Status
-
-trip-sitter is early. It has been validated end to end on a sample FastAPI + React app and not yet on a real project.
-
-- Supported stack: FastAPI backend and React (Vite) frontend.
-- The review page is in English. You approve each change on its own, or a whole intent group. The round is decided once, on the Recap: SEND BACK when comments are open, APPROVE ROUND when there are none. APPROVE ROUND can be undone for 10 seconds, before the agent gets the decision.
-- The verdict (not ready, check, ready) is one line on the Recap. It does not block the agent's `Stop`, and its rules are provisional.
-- Known limit: affected components are found from relative imports only (`./` and `../`). Path aliases such as `@/` and re-exports are not resolved, so a component that reaches a change only through them is not listed.
-- One review page per machine: the page listens on a fixed port, so two projects cannot be reviewed at the same time yet.
 
 ## Development
 
