@@ -222,3 +222,7 @@ go test ./...
 ```
 
 `testdata/sampleapp` is the FastAPI + React sample used for the end-to-end tests.
+
+## License
+
+[MIT](LICENSE). The bundled fonts are under the [SIL Open Font License](internal/web/static/fonts/OFL.txt).
